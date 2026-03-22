@@ -57,8 +57,7 @@ pub use crypto::{
 
 mod order;
 pub use order::{
-    AuthorizationHandle, Authorizations, ChallengeHandle, Identifiers, KeyAuthorization, Order,
-    RetryPolicy,
+    AuthorizationHandle, Authorizations, Identifiers, KeyAuthorization, Order, RetryPolicy,
 };
 
 mod types;
