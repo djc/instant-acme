@@ -531,7 +531,7 @@ pub struct KeyAuthorization(String);
 
 impl KeyAuthorization {
     fn new(challenge: &Challenge, key: &Key) -> Self {
-        Self(format!("{}.{}", challenge.token, &key.thumb))
+        Self(format!("{}.{}", challenge.token, key.thumb))
     }
 
     /// Get the key authorization value
