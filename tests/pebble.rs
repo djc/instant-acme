@@ -710,7 +710,11 @@ impl Environment {
 
         // Finalize the order and fetch the issued certificate chain.
         debug!(order_url = order.url(), "finalizing order");
-        order.finalize().await?;
+        let key_pem = order.finalize().await?;
+        assert_eq!(
+            rcgen::KeyPair::from_pem(&key_pem)?.algorithm(),
+            &rcgen::PKCS_ECDSA_P384_SHA384
+        );
         debug!(order_url = order.url(), "fetching order certificate chain");
         let cert_chain_pem = order.poll_certificate(&RETRY_POLICY).await.unwrap();
 

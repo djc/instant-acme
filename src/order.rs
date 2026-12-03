@@ -6,7 +6,7 @@ use std::{fmt, slice};
 
 use base64::prelude::{BASE64_URL_SAFE_NO_PAD, Engine};
 #[cfg(feature = "rcgen")]
-use rcgen::{CertificateParams, DistinguishedName, KeyPair};
+use rcgen::{CertificateParams, DistinguishedName, KeyPair, PKCS_ECDSA_P384_SHA384};
 use serde::Serialize;
 use tokio::time::sleep;
 
@@ -57,7 +57,7 @@ impl Order {
     ///
     /// Uses the rcgen crate to generate a Certificate Signing Request (CSR) converting the order's
     /// identifiers to Subject Alternative Names, then calls [`Order::finalize_csr()`] with it.
-    /// Returns the generated private key, serialized as PEM.
+    /// Returns the generated ECDSA P-384 private key, serialized as PEM.
     ///
     /// After this succeeds, call [`Order::certificate()`] to retrieve the certificate chain once
     /// the order is in the appropriate state.
@@ -71,7 +71,8 @@ impl Order {
 
         let mut params = CertificateParams::new(names).map_err(Error::from_rcgen)?;
         params.distinguished_name = DistinguishedName::new();
-        let private_key = KeyPair::generate().map_err(Error::from_rcgen)?;
+        let private_key =
+            KeyPair::generate_for(&PKCS_ECDSA_P384_SHA384).map_err(Error::from_rcgen)?;
         let csr = params
             .serialize_request(&private_key)
             .map_err(Error::from_rcgen)?;
