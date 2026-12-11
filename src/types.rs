@@ -699,9 +699,6 @@ pub(crate) struct Meta {
     /// Issuer Domain Names advertised for dns-persist-01 pre-provisioning
     #[serde(default, rename = "issuerDomainNames", alias = "issuer-domain-names")]
     pub(crate) issuer_domain_names: Vec<String>,
-    /// Prefix for account bound hashed URIs used by dns-persist-01
-    #[serde(default, rename = "accountHashPrefix", alias = "account-hash-prefix")]
-    pub(crate) account_hash_prefix: Option<String>,
     /// CA identities, used to cross-check dns-persist-01 Issuer Domain Names
     #[serde(default, rename = "caaIdentities")]
     pub(crate) caa_identities: Vec<String>,
@@ -1274,16 +1271,14 @@ mod tests {
           }
         }"#;
 
+        // The draft -03 `accountHashPrefix` metadata no longer exists in draft -04
+        // and is ignored.
         #[derive(Deserialize)]
         struct DirectoryMeta {
             meta: Meta,
         }
 
         let directory: DirectoryMeta = serde_json::from_str(META).unwrap();
-        assert_eq!(
-            directory.meta.account_hash_prefix.as_deref(),
-            Some("https://ca.example/account-hash/")
-        );
         assert_eq!(directory.meta.issuer_domain_names.len(), 2);
         assert_eq!(directory.meta.caa_identities.len(), 2);
 (add experimental dns-persist-01 challenge support)

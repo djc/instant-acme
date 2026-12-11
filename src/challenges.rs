@@ -45,7 +45,7 @@ pub enum ChallengeState {
     /// Note: Device attestation support is experimental
     #[serde(rename = "device-attest-01")]
     DeviceAttest01(device_attest01::Challenge),
-    /// State for a draft-ietf-acme-dns-persist-03 challenge
+    /// State for a draft-ietf-acme-dns-persist-04 challenge
     ///
     /// Note: Persistent DNS challenge support is experimental
     #[serde(rename = "dns-persist-01")]
@@ -380,14 +380,18 @@ pub mod dns_persist01 {
     //! DNS TXT record. Because the record is derived from the account, domain, and CA
     //! instead of a per-challenge token, it can be pre-provisioned and reused.
     //!
-    //! See <https://datatracker.ietf.org/doc/html/draft-ietf-acme-dns-persist-03>
+    //! See <https://datatracker.ietf.org/doc/html/draft-ietf-acme-dns-persist-04>
     //!
-    //! Note: persistent DNS challenge support is experimental and tracks draft -03.
+    //! Note: persistent DNS challenge support is experimental and tracks draft -04.
     //!
-    //! Draft -01 style challenges, which spell the challenge field
-    //! `issuer-domain-names` and use the raw account URL when the directory does
-    //! not advertise `accountHashPrefix`, are also accepted. Google Trust
-    //! Services currently serves that older dialect.
+    //! Draft -04 records bind the account with an `accountdigest` parameter
+    //! (`sha-256/<base64url-digest>`). Draft -01 style challenges, which spell the
+    //! challenge field `issuer-domain-names` and use the raw account URL in an
+    //! `accounturi` parameter, are also accepted. Google Trust Services currently
+    //! serves that older dialect, so challenges and directories from such servers
+    //! automatically produce legacy records. Use
+    //! [`Response::with_legacy_account_uri()`] to request the legacy format
+    //! explicitly.
     //!
     //! # Pre-provisioning
     //!
@@ -426,23 +430,79 @@ pub mod dns_persist01 {
     use crate::account::{Account, Key};
     use crate::types::{Error, Identifier, Meta};
 
+    /// Account-binding parameter format used in a validation record
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    enum Format {
+        /// Draft -04 `accountdigest=sha-256/<digest>`
+        AccountDigest,
+        /// Draft -01 `accounturi=<raw account URL>`
+        ///
+        /// Google Trust Services still requires this older form.
+        LegacyAccountUri,
+    }
+
+    impl Format {
+        fn parameter(self) -> &'static str {
+            match self {
+                Self::AccountDigest => "accountdigest",
+                Self::LegacyAccountUri => "accounturi",
+            }
+        }
+
+        fn is_legacy(self) -> bool {
+            matches!(self, Self::LegacyAccountUri)
+        }
+    }
+
     struct BuildOptions<'a> {
         issuer_domain_name: &'a str,
         ancestor_domain: Option<&'a str>,
         wildcard: bool,
         subdomain_auth_allowed: bool,
         domain_omitted: bool,
+        format: Format,
     }
 
     /// Challenge state for a dns-persist-01 challenge
-    #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+    #[derive(Clone, Debug, Eq, PartialEq)]
     #[non_exhaustive]
     pub struct Challenge {
         /// Issuer Domain Names accepted by the CA for this challenge
         ///
         /// The client must choose one of these names for the validation record.
-        #[serde(rename = "issuerDomainNames", alias = "issuer-domain-names", default)]
         pub issuer_domain_names: Vec<String>,
+        /// The server used the draft -01 `issuer-domain-names` spelling
+        pub(crate) legacy_dialect: bool,
+    }
+
+    impl<'de> Deserialize<'de> for Challenge {
+        fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+        where
+            D: serde::Deserializer<'de>,
+        {
+            #[derive(Deserialize)]
+            struct Fields {
+                #[serde(rename = "issuerDomainNames", default)]
+                camel_case: Vec<String>,
+                #[serde(rename = "issuer-domain-names", default)]
+                kebab_case: Vec<String>,
+            }
+
+            let fields = Fields::deserialize(deserializer)?;
+            // Draft -01 servers (Google Trust Services and older Pebble builds)
+            // spell the field `issuer-domain-names` and expect a raw account URL
+            // in an `accounturi` parameter instead of an `accountdigest`.
+            let legacy_dialect = fields.camel_case.is_empty() && !fields.kebab_case.is_empty();
+            let issuer_domain_names = if legacy_dialect {
+                fields.kebab_case
+            } else {
+                fields.camel_case
+            };
+            Ok(Self {
+                issuer_domain_names,
+                legacy_dialect,
+            })
+        }
     }
 
     impl ChallengeVariant for Challenge {
@@ -533,16 +593,16 @@ pub mod dns_persist01 {
         /// Create a [`Response`] using the given Issuer Domain Name
         ///
         /// Returns an error if `issuer_domain_name` is not offered by the challenge.
-        /// Directories without a usable `accountHashPrefix` (draft -01) use the
-        /// raw account URL in the record.
+        /// The record uses the draft -04 `accountdigest` parameter, or the legacy
+        /// raw `accounturi` form when the server serves draft -01 challenges.
         pub fn response_with_issuer(&self, issuer_domain_name: &str) -> Result<Response, Error> {
             self.build_response(issuer_domain_name, None, false)
         }
 
         /// Create a [`Response`] that is not bound to the authorization's domain
         ///
-        /// The hashed `accounturi` uses the domain-omitted `*` form, allowing the
-        /// same record to be reused across domains at the cost of correlation.
+        /// The `accountdigest` uses the domain-omitted `*` form, allowing the same
+        /// record to be reused across domains at the cost of correlation.
         pub fn response_omitted(&self) -> Result<Response, Error> {
             let issuer = self.preferred_issuer().ok_or(Error::Str(
                 "dns-persist-01 challenge has no issuer domain name",
@@ -575,7 +635,6 @@ pub mod dns_persist01 {
 
             Response::build(
                 self.state.identifier.identifier,
-                self.state.account.meta(),
                 &self.state.account.key,
                 self.state.account.id(),
                 BuildOptions {
@@ -584,6 +643,11 @@ pub mod dns_persist01 {
                     wildcard: self.state.identifier.wildcard,
                     subdomain_auth_allowed: self.state.subdomain_auth_allowed,
                     domain_omitted,
+                    format: if self.challenge.legacy_dialect {
+                        Format::LegacyAccountUri
+                    } else {
+                        Format::AccountDigest
+                    },
                 },
             )
         }
@@ -672,7 +736,7 @@ pub mod dns_persist01 {
     pub struct Response {
         host: String,
         issuer_domain_name: String,
-        accounturi: String,
+        account_binding: String,
         ancestor_domain: Option<String>,
         policy_wildcard: bool,
         persist_until: Option<u64>,
@@ -680,7 +744,7 @@ pub mod dns_persist01 {
         provider: &'static crate::crypto::CryptoProvider,
         thumbprint: String,
         account_url: String,
-        account_hash_prefix: Option<String>,
+        format: Format,
         record_domain: String,
         domain_omitted: bool,
     }
@@ -711,7 +775,6 @@ pub mod dns_persist01 {
 
             Self::build(
                 identifier,
-                account.inner().meta(),
                 &account.inner().key,
                 account.inner().id(),
                 BuildOptions {
@@ -720,13 +783,14 @@ pub mod dns_persist01 {
                     wildcard: false,
                     subdomain_auth_allowed: false,
                     domain_omitted: false,
+                    format: format_for(account.inner().meta()),
                 },
             )
         }
 
         /// Create a pre-provisioning response without domain binding
         ///
-        /// The hashed `accounturi` uses the domain-omitted `*` form.
+        /// The `accountdigest` uses the domain-omitted `*` form.
         pub fn new_omitted(
             account: &Account,
             identifier: &Identifier,
@@ -744,7 +808,6 @@ pub mod dns_persist01 {
 
             Self::build(
                 identifier,
-                account.inner().meta(),
                 &account.inner().key,
                 account.inner().id(),
                 BuildOptions {
@@ -753,6 +816,7 @@ pub mod dns_persist01 {
                     wildcard: false,
                     subdomain_auth_allowed: false,
                     domain_omitted: true,
+                    format: format_for(account.inner().meta()),
                 },
             )
         }
@@ -778,7 +842,6 @@ pub mod dns_persist01 {
 
             Self::build(
                 identifier,
-                account.inner().meta(),
                 &account.inner().key,
                 account.inner().id(),
                 BuildOptions {
@@ -787,13 +850,13 @@ pub mod dns_persist01 {
                     wildcard: false,
                     subdomain_auth_allowed: false,
                     domain_omitted: false,
+                    format: format_for(account.inner().meta()),
                 },
             )
         }
 
         fn build(
             identifier: &Identifier,
-            meta: &Meta,
             key: &Key,
             account_url: &str,
             options: BuildOptions<'_>,
@@ -804,9 +867,8 @@ pub mod dns_persist01 {
                 mut wildcard,
                 subdomain_auth_allowed,
                 domain_omitted,
+                format,
             } = options;
-
-            let metadata = DnsPersistMetadata::from_meta(meta);
 
             if !is_domain_name(issuer_domain_name) {
                 return Err(Error::Str("invalid issuer domain name"));
@@ -837,12 +899,11 @@ pub mod dns_persist01 {
             };
 
             validate_validation_domain(&record_domain, label)?;
-            let account_hash_prefix = metadata.map(|metadata| metadata.account_hash_prefix);
 
             let thumbprint = key.thumbprint().to_owned();
-            let accounturi = compute_accounturi(
+            let account_binding = compute_account_binding(
                 key.provider,
-                account_hash_prefix,
+                format,
                 if domain_omitted { "*" } else { &record_domain },
                 &thumbprint,
                 account_url,
@@ -851,7 +912,7 @@ pub mod dns_persist01 {
             let mut response = Self {
                 host: format!("{label}.{record_domain}."),
                 issuer_domain_name: issuer_domain_name.to_owned(),
-                accounturi,
+                account_binding,
                 ancestor_domain: ancestor_domain.map(str::to_owned),
                 policy_wildcard: is_dns
                     && (wildcard || ancestor_domain.is_some() || subdomain_auth_allowed),
@@ -860,7 +921,7 @@ pub mod dns_persist01 {
                 provider: key.provider,
                 thumbprint,
                 account_url: account_url.to_owned(),
-                account_hash_prefix: account_hash_prefix.map(str::to_owned),
+                format,
                 record_domain,
                 domain_omitted,
             };
@@ -868,10 +929,10 @@ pub mod dns_persist01 {
             Ok(response)
         }
 
-        fn rebuild_accounturi(&mut self) {
-            self.accounturi = compute_accounturi(
+        fn rebuild_account_binding(&mut self) {
+            self.account_binding = compute_account_binding(
                 self.provider,
-                self.account_hash_prefix.as_deref(),
+                self.format,
                 if self.domain_omitted {
                     "*"
                 } else {
@@ -884,8 +945,10 @@ pub mod dns_persist01 {
 
         fn rebuild_rdata(&mut self) {
             let mut rdata = format!(
-                "{}; accounturi={}",
-                self.issuer_domain_name, self.accounturi
+                "{}; {}={}",
+                self.issuer_domain_name,
+                self.format.parameter(),
+                self.account_binding
             );
             if self.policy_wildcard {
                 rdata.push_str("; policy=wildcard");
@@ -922,20 +985,54 @@ pub mod dns_persist01 {
             Ok(self)
         }
 
-        /// Remove domain binding from the hashed `accounturi`
+        /// Remove domain binding from the `accountdigest`
         ///
-        /// The record can then be reused across domains. The hashed `accounturi` is
+        /// The record can then be reused across domains. The `accountdigest` is
         /// recomputed, while `host()` remains for the authorization's own domain, so
         /// publish the record at each desired Validation Domain Name (or alias them
         /// with CNAME).
+        ///
+        /// Has no effect on legacy draft -01 records, which carry the raw account
+        /// URL and are not domain bound.
         pub fn with_domain_omitted(mut self) -> Self {
             self.domain_omitted = true;
-            self.rebuild_accounturi();
+            self.rebuild_account_binding();
             self.rebuild_rdata();
             self
         }
 
-        /// Whether the hashed `accounturi` uses the domain-omitted form
+        /// Use the legacy draft -01 `accounturi` form with the raw account URL
+        ///
+        /// Draft -04 records carry an `accountdigest` that binds the account URL,
+        /// account key, and domain without disclosing the account URL. Servers that
+        /// still implement draft -01, such as Google Trust Services, require the
+        /// raw account URL instead. Responses built from a challenge that uses the
+        /// draft -01 `issuer-domain-names` spelling already select this form
+        /// automatically.
+        pub fn with_legacy_account_uri(mut self) -> Self {
+            self.format = Format::LegacyAccountUri;
+            self.rebuild_account_binding();
+            self.rebuild_rdata();
+            self
+        }
+
+        /// Whether the record uses the legacy draft -01 raw `accounturi` form
+        pub fn legacy_account_uri(&self) -> bool {
+            self.format.is_legacy()
+        }
+
+        /// Use the draft -04 `accountdigest` form
+        ///
+        /// This reverses [`Self::with_legacy_account_uri()`] and is useful when a
+        /// legacy server has been upgraded to draft -04 support.
+        pub fn with_account_digest(mut self) -> Self {
+            self.format = Format::AccountDigest;
+            self.rebuild_account_binding();
+            self.rebuild_rdata();
+            self
+        }
+
+        /// Whether the `accountdigest` uses the domain-omitted form
         pub fn domain_omitted(&self) -> bool {
             self.domain_omitted
         }
@@ -972,9 +1069,12 @@ pub mod dns_persist01 {
             &self.issuer_domain_name
         }
 
-        /// The hashed account URI included in the record
-        pub fn accounturi(&self) -> &str {
-            &self.accounturi
+        /// The account binding value included in the record
+        ///
+        /// This is the `accountdigest` value (`sha-256/<base64url-digest>`) for
+        /// draft -04 records, or the raw account URL for legacy draft -01 records.
+        pub fn account_binding(&self) -> &str {
+            &self.account_binding
         }
 
         /// The selected ancestor domain, if any
@@ -998,8 +1098,6 @@ pub mod dns_persist01 {
     pub struct DnsPersistMetadata<'a> {
         /// Issuer Domain Names advertised for pre-provisioning
         pub issuer_domain_names: &'a [String],
-        /// Prefix for account bound hashed URIs
-        pub account_hash_prefix: &'a str,
     }
 
     impl<'a> DnsPersistMetadata<'a> {
@@ -1012,15 +1110,21 @@ pub mod dns_persist01 {
                 return None;
             }
 
-            let account_hash_prefix = meta.account_hash_prefix.as_deref()?;
-            if !is_valid_hash_prefix(account_hash_prefix) {
-                return None;
-            }
-
             Some(Self {
                 issuer_domain_names,
-                account_hash_prefix,
             })
+        }
+    }
+
+    /// Pick the record format for pre-provisioning against this directory
+    ///
+    /// Draft -04 servers must advertise an `issuerDomainNames` baseline, while the
+    /// draft -01 servers still deployed (Google Trust Services) advertise none.
+    fn format_for(meta: &Meta) -> Format {
+        if meta.issuer_domain_names.is_empty() {
+            Format::LegacyAccountUri
+        } else {
+            Format::AccountDigest
         }
     }
 
@@ -1074,17 +1178,17 @@ pub mod dns_persist01 {
         Ok(())
     }
 
-    fn compute_accounturi(
+    fn compute_account_binding(
         provider: &crate::crypto::CryptoProvider,
-        account_hash_prefix: Option<&str>,
+        format: Format,
         domain: &str,
         thumbprint: &str,
         account_url: &str,
     ) -> String {
-        let Some(account_hash_prefix) = account_hash_prefix else {
-            // Draft -01 used the raw account URL and had no hashing prefix.
+        if format.is_legacy() {
+            // Draft -01 used the raw account URL and had no digest.
             return account_url.to_owned();
-        };
+        }
         let mut preimage =
             Vec::with_capacity(1 + domain.len() + thumbprint.len() + account_url.len());
         preimage.push(domain.len() as u8);
@@ -1092,7 +1196,7 @@ pub mod dns_persist01 {
         preimage.extend_from_slice(thumbprint.as_bytes());
         preimage.extend_from_slice(account_url.as_bytes());
         format!(
-            "{account_hash_prefix}sha-256/{}",
+            "sha-256/{}",
             BASE64_URL_SAFE_NO_PAD.encode(provider.sha256.hash(&preimage)),
         )
     }
@@ -1118,37 +1222,6 @@ pub mod dns_persist01 {
                             || byte == b'-'
                             || byte == b'_'
                     })
-            })
-    }
-
-    fn is_valid_hash_prefix(prefix: &str) -> bool {
-        !prefix.is_empty()
-            && prefix.bytes().all(|byte| {
-                byte.is_ascii_alphanumeric()
-                    || matches!(
-                        byte,
-                        b'-' | b'.'
-                            | b'_'
-                            | b'~'
-                            | b':'
-                            | b'/'
-                            | b'?'
-                            | b'#'
-                            | b'['
-                            | b']'
-                            | b'@'
-                            | b'!'
-                            | b'$'
-                            | b'&'
-                            | b'\''
-                            | b'('
-                            | b')'
-                            | b'*'
-                            | b'+'
-                            | b','
-                            | b'='
-                            | b'%'
-                    )
             })
     }
 
@@ -1252,7 +1325,6 @@ pub mod dns_persist01 {
                     "authority.example".to_owned(),
                     "ca.example.net".to_owned(),
                 ],
-                account_hash_prefix: Some("https://ca.example/account-hash/".to_owned()),
                 caa_identities: vec!["authority.example".to_owned()],
                 ..Meta::default()
             }
@@ -1266,7 +1338,6 @@ pub mod dns_persist01 {
         ) -> Result<Response, Error> {
             Response::build(
                 &identifier,
-                &meta(),
                 &example_key(),
                 "https://ca.example/acct/123",
                 BuildOptions {
@@ -1275,6 +1346,7 @@ pub mod dns_persist01 {
                     wildcard,
                     subdomain_auth_allowed: false,
                     domain_omitted,
+                    format: Format::AccountDigest,
                 },
             )
         }
@@ -1309,50 +1381,67 @@ pub mod dns_persist01 {
             )
             .unwrap();
             assert_eq!(challenge.issuer_domain_names, ["authority.example"]);
+            assert!(challenge.legacy_dialect);
 
-            let parsed_meta: Meta = serde_json::from_str(
+            let challenge: Challenge = serde_json::from_str(
                 r#"{
-                  "issuer-domain-names": ["authority.example"],
-                  "account-hash-prefix": "https://ca.example/account-hash/"
+                  "type": "dns-persist-01",
+                  "issuerDomainNames": ["authority.example"]
                 }"#,
             )
             .unwrap();
-            assert_eq!(
-                parsed_meta.account_hash_prefix.as_deref(),
-                Some("https://ca.example/account-hash/")
-            );
+            assert!(!challenge.legacy_dialect);
 
-            // Without an accountHashPrefix, draft -01 uses the raw account URL.
+            // Directories without an issuerDomainNames baseline serve draft -01.
             let draft01_meta = Meta {
-                account_hash_prefix: None,
+                issuer_domain_names: Vec::new(),
                 ..meta()
             };
-            let response = Response::build(
-                &Identifier::Dns("example.com".to_owned()),
-                &draft01_meta,
-                &example_key(),
-                "https://ca.example/acct/123",
-                BuildOptions {
-                    issuer_domain_name: "authority.example",
-                    ancestor_domain: None,
-                    wildcard: false,
-                    subdomain_auth_allowed: false,
-                    domain_omitted: false,
-                },
-            )
-            .unwrap();
+            assert_eq!(format_for(&draft01_meta), Format::LegacyAccountUri);
+            assert_eq!(format_for(&meta()), Format::AccountDigest);
 
-            assert_eq!(response.accounturi(), "https://ca.example/acct/123");
+            let build_legacy = || {
+                Response::build(
+                    &Identifier::Dns("example.com".to_owned()),
+                    &example_key(),
+                    "https://ca.example/acct/123",
+                    BuildOptions {
+                        issuer_domain_name: "authority.example",
+                        ancestor_domain: None,
+                        wildcard: false,
+                        subdomain_auth_allowed: false,
+                        domain_omitted: false,
+                        format: Format::LegacyAccountUri,
+                    },
+                )
+                .unwrap()
+            };
+
+            let response = build_legacy();
+            assert!(response.legacy_account_uri());
+            assert_eq!(response.account_binding(), "https://ca.example/acct/123");
             assert_eq!(
                 response.rdata(),
                 "authority.example; accounturi=https://ca.example/acct/123"
             );
+
+            // The legacy form can also be requested explicitly.
+            let response = build(
+                Identifier::Dns("example.com".to_owned()),
+                None,
+                false,
+                false,
+            )
+            .unwrap()
+            .with_legacy_account_uri();
+            assert_eq!(response.rdata(), build_legacy().rdata());
         }
 
         #[test]
         fn challenge_malformed() {
             let mk = |names: Vec<String>| Challenge {
                 issuer_domain_names: names,
+                legacy_dialect: false,
             };
             let meta = meta();
 
@@ -1407,7 +1496,7 @@ pub mod dns_persist01 {
         }
 
         #[test]
-        fn draft_hashed_uri_vector() {
+        fn draft_accountdigest_vector() {
             let response = build(
                 Identifier::Dns("example.com".to_owned()),
                 None,
@@ -1419,7 +1508,7 @@ pub mod dns_persist01 {
             assert_eq!(response.host(), "_validation-persist.example.com.");
             assert_eq!(
                 response.rdata(),
-                "authority.example; accounturi=https://ca.example/account-hash/sha-256/5SQm7n6tPh2-PlLbCKGnViTXX5z19SCN4cPGQHSk-kw"
+                "authority.example; accountdigest=sha-256/5SQm7n6tPh2-PlLbCKGnViTXX5z19SCN4cPGQHSk-kw"
             );
             assert!(!response.policy_wildcard());
         }
@@ -1430,8 +1519,8 @@ pub mod dns_persist01 {
                 build(Identifier::Dns("example.com".to_owned()), None, false, true).unwrap();
 
             assert_eq!(
-                response.accounturi(),
-                "https://ca.example/account-hash/sha-256/NpDnSwUthQK8zCgFdefYxAdAVPnygMLbs9US6oO-5ug"
+                response.account_binding(),
+                "sha-256/NpDnSwUthQK8zCgFdefYxAdAVPnygMLbs9US6oO-5ug"
             );
         }
 
@@ -1452,7 +1541,7 @@ pub mod dns_persist01 {
             assert!(
                 response
                     .rdata()
-                    .ends_with("/sha-256/CnwSwHOHJbE-X_FSkydPTw6dGMovluSdRsY3_tmA-0E")
+                    .ends_with("accountdigest=sha-256/CnwSwHOHJbE-X_FSkydPTw6dGMovluSdRsY3_tmA-0E")
             );
         }
 
@@ -1473,7 +1562,7 @@ pub mod dns_persist01 {
             assert!(
                 response
                     .rdata()
-                    .ends_with("/sha-256/9RLd7iwi0v30KV01dsPwGvSBucGEYgsJhDNCxk8Nb9g")
+                    .ends_with("accountdigest=sha-256/9RLd7iwi0v30KV01dsPwGvSBucGEYgsJhDNCxk8Nb9g")
             );
         }
 
@@ -1503,7 +1592,7 @@ pub mod dns_persist01 {
             assert_eq!(response.host(), "_validation-persist.example.com.");
             assert!(response.policy_wildcard());
             assert!(response.rdata().ends_with(
-                "/sha-256/5SQm7n6tPh2-PlLbCKGnViTXX5z19SCN4cPGQHSk-kw; policy=wildcard"
+                "accountdigest=sha-256/5SQm7n6tPh2-PlLbCKGnViTXX5z19SCN4cPGQHSk-kw; policy=wildcard"
             ));
         }
 
@@ -1526,6 +1615,11 @@ pub mod dns_persist01 {
 
             assert_eq!(upper.host(), "_validation-persist.xn--fa-hia.example.");
             assert_eq!(upper.rdata(), lower.rdata());
+            // Draft -04, Section 13.2 A-label test vector.
+            assert_eq!(
+                upper.account_binding(),
+                "sha-256/dc3zyKBvsc9_vyWQoZSyM4fgcN0d7jnr61730r7ekAw"
+            );
         }
 
         #[test]
@@ -1560,7 +1654,7 @@ pub mod dns_persist01 {
             assert_eq!(response.ancestor_domain(), Some("example.com"));
             assert!(response.policy_wildcard());
             assert!(response.rdata().ends_with(
-                "/sha-256/5SQm7n6tPh2-PlLbCKGnViTXX5z19SCN4cPGQHSk-kw; policy=wildcard"
+                "accountdigest=sha-256/5SQm7n6tPh2-PlLbCKGnViTXX5z19SCN4cPGQHSk-kw; policy=wildcard"
             ));
         }
 
@@ -1597,19 +1691,18 @@ pub mod dns_persist01 {
 
         #[test]
         fn rdata_chunks() {
-            let mut meta = meta();
-            meta.account_hash_prefix = Some(format!("https://ca.example/{}/", "x".repeat(300)));
+            let issuer = vec!["a".repeat(60); 4].join(".");
             let response = Response::build(
                 &Identifier::Dns("example.com".to_owned()),
-                &meta,
                 &example_key(),
                 "https://ca.example/acct/123",
                 BuildOptions {
-                    issuer_domain_name: "authority.example",
+                    issuer_domain_name: &issuer,
                     ancestor_domain: None,
                     wildcard: false,
                     subdomain_auth_allowed: false,
                     domain_omitted: false,
+                    format: Format::AccountDigest,
                 },
             )
             .unwrap();
@@ -1621,39 +1714,29 @@ pub mod dns_persist01 {
         }
 
         #[test]
-        fn invalid_hash_prefix_falls_back_to_raw_accounturi() {
-            for prefix in ["", "https://ca.example/a;b/", "https://ca.example/a\\b/"] {
-                let mut meta = meta();
-                meta.account_hash_prefix = Some(prefix.to_owned());
-                let response = Response::build(
-                    &Identifier::Dns("example.com".to_owned()),
-                    &meta,
-                    &example_key(),
-                    "https://ca.example/acct/123",
-                    BuildOptions {
-                        issuer_domain_name: "authority.example",
-                        ancestor_domain: None,
-                        wildcard: false,
-                        subdomain_auth_allowed: false,
-                        domain_omitted: false,
-                    },
-                )
-                .unwrap();
-                assert_eq!(
-                    response.accounturi(),
-                    "https://ca.example/acct/123",
-                    "{prefix:?}"
-                );
-            }
+        fn legacy_account_uri_with_parameters() {
+            let response = build(
+                Identifier::Dns("example.com".to_owned()),
+                None,
+                false,
+                false,
+            )
+            .unwrap()
+            .with_legacy_account_uri()
+            .with_policy_wildcard()
+            .with_persist_until(1_924_992_000)
+            .unwrap();
+
+            assert_eq!(
+                response.rdata(),
+                "authority.example; accounturi=https://ca.example/acct/123; \
+                 policy=wildcard; persistUntil=1924992000"
+            );
         }
 
         #[test]
         fn metadata_validation() {
             assert!(DnsPersistMetadata::from_meta(&meta()).is_some());
-
-            let mut invalid = meta();
-            invalid.account_hash_prefix = None;
-            assert!(DnsPersistMetadata::from_meta(&invalid).is_none());
 
             let mut invalid = meta();
             invalid.issuer_domain_names.clear();

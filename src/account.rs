@@ -332,10 +332,10 @@ impl Account {
 
     /// Get the directory metadata needed to provision a `dns-persist-01` record
     ///
-    /// Returns `None` if the ACME server does not advertise conforming
-    /// `issuerDomainNames` and `accountHashPrefix` directory metadata. Draft -01
-    /// servers such as Google Trust Services advertise neither; records for
-    /// them use the raw account URL and an explicitly chosen Issuer Domain Name.
+    /// Returns `None` if the ACME server does not advertise a conforming
+    /// `issuerDomainNames` directory baseline. Draft -01 servers such as Google
+    /// Trust Services advertise none; records for them use the raw account URL in
+    /// an `accounturi` parameter and an explicitly chosen Issuer Domain Name.
     ///
     /// The returned metadata can be used to pre-provision a persistent validation
     /// record without an open order. See [`dns_persist01::Response`].
@@ -370,7 +370,9 @@ impl Account {
     /// Create a persistent DNS validation record using an explicit Issuer Domain Name
     ///
     /// Unlike [`Self::dns_persist_response`], this also works when the directory
-    /// advertises no dns-persist metadata, as with draft -01 servers.
+    /// advertises no dns-persist metadata. Responses for directories without an
+    /// `issuerDomainNames` baseline use the legacy draft -01 raw `accounturi`
+    /// form, as required by Google Trust Services.
     pub fn dns_persist_response_with_issuer(
         &self,
         identifier: &Identifier,
