@@ -34,8 +34,8 @@ use hyper_util::rt::TokioExecutor;
 use serde::Serialize;
 
 mod account;
-pub use account::Key;
 pub use account::{Account, AccountBuilder, ExternalAccountKey};
+pub use account::{Key, KeyAlgorithm};
 mod order;
 pub use order::{
     AuthorizationHandle, Authorizations, ChallengeHandle, Identifiers, KeyAuthorization, Order,
@@ -378,8 +378,8 @@ mod crypto {
     pub(crate) use ring_like::digest::{Digest, SHA256, digest};
     pub(crate) use ring_like::hmac;
     pub(crate) use ring_like::rand::SystemRandom;
+    pub(crate) use ring_like::signature::KeyPair;
     pub(crate) use ring_like::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair};
-    pub(crate) use ring_like::signature::{KeyPair, Signature};
 
     use super::Error;
 

@@ -4,6 +4,8 @@ use std::sync::Arc;
 #[cfg(feature = "time")]
 use std::time::{Duration, SystemTime};
 
+#[cfg(feature = "aws-lc-rs")]
+use aws_lc_rs::signature::{ML_DSA_44_SIGNING, PqdsaKeyPair};
 use base64::prelude::{BASE64_URL_SAFE_NO_PAD, Engine};
 use http::header::LOCATION;
 #[cfg(feature = "time")]
@@ -22,11 +24,12 @@ use serde::{Deserialize, Serialize};
 
 #[cfg(feature = "hyper-rustls")]
 use crate::DefaultClient;
+use crate::crypto::KeyPair;
 use crate::order::Order;
 use crate::types::{
-    AccountCredentials, AuthorizationStatus, Empty, Header, JoseJson, Jwk, KeyOrKeyId, NewAccount,
-    NewAccountPayload, NewOrder, OrderState, Problem, ProfileMeta, RevocationRequest, Signer,
-    SigningAlgorithm,
+    AccountCredentials, AuthorizationStatus, Empty, Header, JoseJson, Jwk, JwkKeyParameters,
+    KeyOrKeyId, NewAccount, NewAccountPayload, NewOrder, OrderState, Problem, ProfileMeta,
+    RevocationRequest, Signer, SigningAlgorithm,
 };
 #[cfg(feature = "time")]
 use crate::types::{CertificateIdentifier, RenewalInfo};
@@ -53,9 +56,7 @@ impl Account {
     /// Create an account builder with the default HTTP client
     #[cfg(feature = "hyper-rustls")]
     pub fn builder() -> Result<AccountBuilder, Error> {
-        Ok(AccountBuilder {
-            http: Box::new(DefaultClient::try_new()?),
-        })
+        Ok(Self::builder_with_http(Box::new(DefaultClient::try_new()?)))
     }
 
     /// Create an account builder with an HTTP client configured using a custom root CA
@@ -71,16 +72,19 @@ impl Account {
 
         let mut roots = RootCertStore::empty();
         match roots.add(root_der) {
-            Ok(()) => Ok(AccountBuilder {
-                http: Box::new(DefaultClient::with_roots(roots)?),
-            }),
+            Ok(()) => Ok(Self::builder_with_http(Box::new(
+                DefaultClient::with_roots(roots)?,
+            ))),
             Err(err) => Err(Error::Other(err.into())),
         }
     }
 
     /// Create an account builder with the given HTTP client
     pub fn builder_with_http(http: Box<dyn HttpClient>) -> AccountBuilder {
-        AccountBuilder { http }
+        AccountBuilder {
+            http,
+            key_algorithm: KeyAlgorithm::P256,
+        }
     }
 
     /// Create a new order based on the given [`NewOrder`]
@@ -217,8 +221,21 @@ impl Account {
     /// the key associated with the existing account. `self` will be updated with the new key,
     /// and a fresh set of [`AccountCredentials`] will be returned to update stored credentials.
     ///
+    /// The new key uses the same algorithm. Use [`Self::update_key_with_algorithm`] to change it.
+    ///
     /// See <https://datatracker.ietf.org/doc/html/rfc8555#section-7.3.5> for more information.
     pub async fn update_key(&mut self) -> Result<AccountCredentials, Error> {
+        self.update_key_with_algorithm(self.inner.key.inner.algorithm())
+            .await
+    }
+
+    /// Update the account's authentication key using the given [`KeyAlgorithm`]
+    ///
+    /// This allows migrating an existing account to a different key type.
+    pub async fn update_key_with_algorithm(
+        &mut self,
+        algorithm: KeyAlgorithm,
+    ) -> Result<AccountCredentials, Error> {
         let Some(new_key_url) = self.inner.client.directory.key_change.as_deref() else {
             return Err("Account key rollover not supported by ACME CA".into());
         };
@@ -230,12 +247,12 @@ impl Account {
             old_key: Jwk<'a>,
         }
 
-        let (new_key, new_key_pkcs8) = Key::generate_pkcs8()?;
+        let (new_key, new_key_pkcs8) = algorithm.generate_pkcs8()?;
         let mut header = new_key.header(Some("nonce"), new_key_url);
         header.nonce = None;
         let payload = NewKey {
             account: &self.inner.id,
-            old_key: Jwk::new(&self.inner.key.inner),
+            old_key: self.inner.key.inner.as_jwk(),
         };
 
         let body = JoseJson::new(Some(&payload), header, &new_key)?;
@@ -395,7 +412,7 @@ impl Signer for AccountInner {
     fn header<'n, 'u: 'n, 's: 'u>(&'s self, nonce: Option<&'n str>, url: &'u str) -> Header<'n> {
         debug_assert!(nonce.is_some());
         Header {
-            alg: self.key.signing_algorithm,
+            alg: self.key.inner.algorithm().into(),
             key: KeyOrKeyId::KeyId(&self.id),
             nonce,
             url,
@@ -412,9 +429,18 @@ impl Signer for AccountInner {
 /// Create one via [`Account::builder()`] or [`Account::builder_with_http()`].
 pub struct AccountBuilder {
     http: Box<dyn HttpClient>,
+    key_algorithm: KeyAlgorithm,
 }
 
 impl AccountBuilder {
+    /// Select the account key algorithm for [`create()`][Self::create]. Defaults to P-256.
+    ///
+    /// When loading an existing key, the algorithm is taken from the key itself.
+    pub fn key_algorithm(mut self, algorithm: KeyAlgorithm) -> Self {
+        self.key_algorithm = algorithm;
+        self
+    }
+
     /// Restore an existing account from the given credentials
     ///
     /// The [`AccountCredentials`] type is opaque, but supports deserialization.
@@ -435,7 +461,7 @@ impl AccountBuilder {
         directory_url: String,
         external_account: Option<&ExternalAccountKey>,
     ) -> Result<(Account, AccountCredentials), Error> {
-        let (key, key_pkcs8) = Key::generate_pkcs8()?;
+        let (key, key_pkcs8) = self.key_algorithm.generate_pkcs8()?;
         Self::create_inner(
             account,
             (key, key_pkcs8),
@@ -529,7 +555,7 @@ impl AccountBuilder {
             external_account_binding: external_account
                 .map(|eak| {
                     JoseJson::new(
-                        Some(&Jwk::new(&key.inner)),
+                        Some(&key.inner.as_jwk()),
                         eak.header(None, &client.directory.new_account),
                         eak,
                     )
@@ -577,9 +603,7 @@ impl AccountBuilder {
 
 /// Private account key used to sign requests
 pub struct Key {
-    rng: crypto::SystemRandom,
-    signing_algorithm: SigningAlgorithm,
-    inner: crypto::EcdsaKeyPair,
+    inner: AccountKeyPair,
     pub(crate) thumb: String,
 }
 
@@ -593,52 +617,148 @@ impl Key {
 
     /// Generate a new ECDSA P-256 key pair
     pub fn generate_pkcs8() -> Result<(Self, PrivatePkcs8KeyDer<'static>), Error> {
-        let rng = crypto::SystemRandom::new();
-        let pkcs8 =
-            crypto::EcdsaKeyPair::generate_pkcs8(&crypto::ECDSA_P256_SHA256_FIXED_SIGNING, &rng)
-                .map_err(|_| Error::Crypto)?;
-        Ok((
-            Self::new(pkcs8.as_ref(), rng)?,
-            PrivatePkcs8KeyDer::from(pkcs8.as_ref().to_vec()),
-        ))
+        KeyAlgorithm::P256.generate_pkcs8()
     }
 
     /// Create a new key from the given PKCS#8 DER-encoded private key
     ///
-    /// Currently, only ECDSA P-256 keys are supported.
+    /// Supports ECDSA P-256 and, with the `aws-lc-rs` feature, ML-DSA-44.
     pub fn from_pkcs8_der(pkcs8_der: PrivatePkcs8KeyDer<'_>) -> Result<Self, Error> {
-        Self::new(pkcs8_der.secret_pkcs8_der(), crypto::SystemRandom::new())
+        let pkcs8 = pkcs8_der.secret_pkcs8_der();
+        let rng = crypto::SystemRandom::new();
+        let inner = crypto::p256_key_pair_from_pkcs8(pkcs8, &rng)
+            .map(|key_pair| AccountKeyPair::P256 { key_pair, rng });
+        #[cfg(feature = "aws-lc-rs")]
+        let inner = inner.or_else(|_| {
+            PqdsaKeyPair::from_pkcs8(&ML_DSA_44_SIGNING, pkcs8)
+                .map(AccountKeyPair::MlDsa44)
+                .map_err(|_| Error::KeyRejected)
+        });
+        Self::new(inner?)
     }
 
-    fn new(pkcs8_der: &[u8], rng: crypto::SystemRandom) -> Result<Self, Error> {
-        let inner = crypto::p256_key_pair_from_pkcs8(pkcs8_der, &rng)?;
-        let thumb = BASE64_URL_SAFE_NO_PAD.encode(Jwk::new(&inner).thumb_sha256()?);
-        Ok(Self {
-            rng,
-            signing_algorithm: SigningAlgorithm::Es256,
-            inner,
-            thumb,
-        })
+    fn new(inner: AccountKeyPair) -> Result<Self, Error> {
+        let thumb = BASE64_URL_SAFE_NO_PAD.encode(inner.as_jwk().thumb_sha256()?);
+        Ok(Self { inner, thumb })
     }
 }
 
 impl Signer for Key {
-    type Signature = crypto::Signature;
+    type Signature = Vec<u8>;
 
     fn header<'n, 'u: 'n, 's: 'u>(&'s self, nonce: Option<&'n str>, url: &'u str) -> Header<'n> {
         debug_assert!(nonce.is_some());
         Header {
-            alg: self.signing_algorithm,
-            key: KeyOrKeyId::Key(Jwk::new(&self.inner)),
+            alg: self.inner.algorithm().into(),
+            key: KeyOrKeyId::Key(self.inner.as_jwk()),
             nonce,
             url,
         }
     }
 
     fn sign(&self, payload: &[u8]) -> Result<Self::Signature, Error> {
-        self.inner
-            .sign(&self.rng, payload)
-            .map_err(|_| Error::Crypto)
+        match &self.inner {
+            AccountKeyPair::P256 { key_pair, rng } => key_pair
+                .sign(rng, payload)
+                .map(|signature| signature.as_ref().to_vec())
+                .map_err(|_| Error::Crypto),
+            #[cfg(feature = "aws-lc-rs")]
+            AccountKeyPair::MlDsa44(key_pair) => {
+                let mut signature = vec![0; key_pair.algorithm().signature_len()];
+                let len = key_pair
+                    .sign(payload, &mut signature)
+                    .map_err(|_| Error::Crypto)?;
+                signature.truncate(len);
+                Ok(signature)
+            }
+        }
+    }
+}
+
+/// Signing algorithm for an ACME account key
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum KeyAlgorithm {
+    /// ECDSA using P-256 and SHA-256 (the default)
+    P256,
+    /// ML-DSA using the ML-DSA-44 parameter set
+    #[cfg(feature = "aws-lc-rs")]
+    MlDsa44,
+}
+
+impl KeyAlgorithm {
+    /// Generate a new account key pair and its PKCS#8 DER encoding
+    pub fn generate_pkcs8(self) -> Result<(Key, PrivatePkcs8KeyDer<'static>), Error> {
+        let (inner, pkcs8) = match self {
+            Self::P256 => {
+                let rng = crypto::SystemRandom::new();
+                let pkcs8 = crypto::EcdsaKeyPair::generate_pkcs8(
+                    &crypto::ECDSA_P256_SHA256_FIXED_SIGNING,
+                    &rng,
+                )
+                .map_err(|_| Error::Crypto)?;
+                let key_pair = crypto::p256_key_pair_from_pkcs8(pkcs8.as_ref(), &rng)?;
+                (AccountKeyPair::P256 { key_pair, rng }, pkcs8)
+            }
+            #[cfg(feature = "aws-lc-rs")]
+            Self::MlDsa44 => {
+                let key_pair =
+                    PqdsaKeyPair::generate(&ML_DSA_44_SIGNING).map_err(|_| Error::Crypto)?;
+                let pkcs8 = key_pair.to_pkcs8v1().map_err(|_| Error::Crypto)?;
+                (AccountKeyPair::MlDsa44(key_pair), pkcs8)
+            }
+        };
+        Ok((
+            Key::new(inner)?,
+            PrivatePkcs8KeyDer::from(pkcs8.as_ref().to_vec()),
+        ))
+    }
+}
+
+impl From<KeyAlgorithm> for SigningAlgorithm {
+    fn from(algorithm: KeyAlgorithm) -> Self {
+        match algorithm {
+            KeyAlgorithm::P256 => Self::Es256,
+            #[cfg(feature = "aws-lc-rs")]
+            KeyAlgorithm::MlDsa44 => Self::MlDsa44,
+        }
+    }
+}
+
+enum AccountKeyPair {
+    P256 {
+        key_pair: crypto::EcdsaKeyPair,
+        rng: crypto::SystemRandom,
+    },
+    #[cfg(feature = "aws-lc-rs")]
+    MlDsa44(PqdsaKeyPair),
+}
+
+impl AccountKeyPair {
+    fn algorithm(&self) -> KeyAlgorithm {
+        match self {
+            Self::P256 { .. } => KeyAlgorithm::P256,
+            #[cfg(feature = "aws-lc-rs")]
+            Self::MlDsa44(_) => KeyAlgorithm::MlDsa44,
+        }
+    }
+
+    fn as_jwk(&self) -> Jwk<'_> {
+        let key = match self {
+            Self::P256 { key_pair, .. } => {
+                let (x, y) = key_pair.public_key().as_ref()[1..].split_at(32);
+                JwkKeyParameters::Ec { crv: "P-256", x, y }
+            }
+            #[cfg(feature = "aws-lc-rs")]
+            Self::MlDsa44(key_pair) => JwkKeyParameters::Akp {
+                public_key: key_pair.public_key().as_ref(),
+            },
+        };
+        Jwk {
+            alg: self.algorithm().into(),
+            key,
+            r#use: "sig",
+        }
     }
 }
 
@@ -678,5 +798,41 @@ impl Signer for ExternalAccountKey {
 
     fn sign(&self, payload: &[u8]) -> Result<Self::Signature, Error> {
         Ok(crypto::hmac::sign(&self.key, payload))
+    }
+}
+
+#[cfg(all(test, feature = "aws-lc-rs"))]
+mod tests {
+    use aws_lc_rs::signature::{ML_DSA_44, UnparsedPublicKey};
+
+    use super::*;
+
+    #[test]
+    fn mldsa44_round_trip() {
+        let message = b"complete JWS signing input";
+        let (key, pkcs8) = KeyAlgorithm::MlDsa44.generate_pkcs8().unwrap();
+        let JwkKeyParameters::Akp { public_key } = key.inner.as_jwk().key else {
+            panic!("ML-DSA key returned a non-AKP JWK");
+        };
+        assert_eq!(public_key.len(), ML_DSA_44_SIGNING.public_key_len());
+        let signature = key.sign(message).unwrap();
+        assert_eq!(signature.len(), ML_DSA_44_SIGNING.signature_len());
+        UnparsedPublicKey::new(&ML_DSA_44, public_key)
+            .verify(message, &signature)
+            .unwrap();
+
+        let expected_jwk = serde_json::to_string(&key.inner.as_jwk()).unwrap();
+        let loaded = Key::from_pkcs8_der(pkcs8).unwrap();
+        assert_eq!(
+            serde_json::to_string(&loaded.inner.as_jwk()).unwrap(),
+            expected_jwk
+        );
+        let loaded_signature = loaded.sign(message).unwrap();
+        let JwkKeyParameters::Akp { public_key } = loaded.inner.as_jwk().key else {
+            panic!("ML-DSA key returned a non-AKP JWK");
+        };
+        UnparsedPublicKey::new(&ML_DSA_44, public_key)
+            .verify(message, &loaded_signature)
+            .unwrap();
     }
 }

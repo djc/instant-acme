@@ -24,6 +24,7 @@ specification.
 * Support for processing multiple orders concurrently
 * Uses hyper with rustls and Tokio for HTTP requests
 * Uses aws-lc-rs or *ring* for ECDSA signing
+* Supports ML-DSA-44 account keys with aws-lc-rs
 * Minimum supported Rust version (MSRV): 1.70
 
 [ACME renewal information (ARI)]: https://www.rfc-editor.org/rfc/rfc9773.html
@@ -43,7 +44,8 @@ If both `ring` and `aws-lc-rs` are enabled, `aws-lc-rs` will be used.
 
 ## Limitations
 
-* Only supports P-256 ECDSA account keys for now
+* Account keys default to P-256 ECDSA. With aws-lc-rs, use
+  `AccountBuilder::key_algorithm(KeyAlgorithm::MlDsa44)` to create an ML-DSA-44 account.
 * Device attestation support is experimental
 
 ## Getting started
