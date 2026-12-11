@@ -227,7 +227,7 @@ impl Account {
         struct NewKey<'a> {
             account: &'a str,
             #[serde(rename = "oldKey")]
-            old_key: Jwk,
+            old_key: Jwk<'a>,
         }
 
         let (new_key, new_key_pkcs8) = Key::generate_pkcs8()?;
@@ -612,7 +612,7 @@ impl Key {
 
     fn new(pkcs8_der: &[u8], rng: crypto::SystemRandom) -> Result<Self, Error> {
         let inner = crypto::p256_key_pair_from_pkcs8(pkcs8_der, &rng)?;
-        let thumb = BASE64_URL_SAFE_NO_PAD.encode(Jwk::thumb_sha256(&inner)?);
+        let thumb = BASE64_URL_SAFE_NO_PAD.encode(Jwk::new(&inner).thumb_sha256()?);
         Ok(Self {
             rng,
             signing_algorithm: SigningAlgorithm::Es256,
@@ -629,7 +629,7 @@ impl Signer for Key {
         debug_assert!(nonce.is_some());
         Header {
             alg: self.signing_algorithm,
-            key: KeyOrKeyId::from_key(&self.inner),
+            key: KeyOrKeyId::Key(Jwk::new(&self.inner)),
             nonce,
             url,
         }
