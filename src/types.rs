@@ -1281,7 +1281,6 @@ mod tests {
         let directory: DirectoryMeta = serde_json::from_str(META).unwrap();
         assert_eq!(directory.meta.issuer_domain_names.len(), 2);
         assert_eq!(directory.meta.caa_identities.len(), 2);
-(add experimental dns-persist-01 challenge support)
     }
 
     // https://datatracker.ietf.org/doc/html/rfc8555#section-7.4

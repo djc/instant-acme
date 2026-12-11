@@ -1268,7 +1268,7 @@ pub mod dns_persist01 {
     mod tests {
         use super::*;
         use crate::crypto::{CryptoProvider, SigningKey};
-        use crate::types::{Jwk, JwkThumbFields, SigningAlgorithm};
+        use crate::types::{Jwk, JwkKeyParameters, SigningAlgorithm};
 
         fn provider() -> &'static CryptoProvider {
             #[cfg(feature = "aws-lc-rs")]
@@ -1298,7 +1298,7 @@ pub mod dns_persist01 {
             fn as_jwk(&self) -> Jwk<'_> {
                 Jwk {
                     alg: SigningAlgorithm::Es256,
-                    key: JwkThumbFields::Rsa {
+                    key: JwkKeyParameters::Rsa {
                         e: &self.e,
                         n: &self.n,
                     },

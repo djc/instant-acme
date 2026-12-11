@@ -62,10 +62,9 @@ pub use order::{AuthorizationHandle, Authorizations, Identifiers, Order, RetryPo
 mod types;
 pub use types::{
     AccountCredentials, Authorization, AuthorizationState, AuthorizationStatus,
-    AuthorizedIdentifier, CertificateIdentifier, EcCurve, Error, Identifier, Jwk,
-    JwkKeyParameters, LetsEncrypt, NewAccount, NewOrder, OctetKeyCurve, OrderState, OrderStatus,
-    Problem, ProfileMeta, RevocationReason, RevocationRequest, SigningAlgorithm, Subproblem,
-    ZeroSsl,
+    AuthorizedIdentifier, CertificateIdentifier, EcCurve, Error, Identifier, Jwk, JwkKeyParameters,
+    LetsEncrypt, NewAccount, NewOrder, OctetKeyCurve, OrderState, OrderStatus, Problem,
+    ProfileMeta, RevocationReason, RevocationRequest, SigningAlgorithm, Subproblem, ZeroSsl,
 };
 use types::{Directory, JoseJson, Signer};
 #[cfg(feature = "time")]
