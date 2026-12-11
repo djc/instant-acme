@@ -265,62 +265,121 @@ pub(crate) struct Header<'a> {
 #[derive(Debug, Serialize)]
 pub(crate) enum KeyOrKeyId<'a> {
     #[serde(rename = "jwk")]
-    Key(Jwk),
+    Key(Jwk<'a>),
     #[serde(rename = "kid")]
     KeyId(&'a str),
 }
 
-impl KeyOrKeyId<'_> {
-    pub(crate) fn from_key(key: &crypto::EcdsaKeyPair) -> KeyOrKeyId<'static> {
-        KeyOrKeyId::Key(Jwk::new(key))
-    }
-}
-
+/// A JSON Web Key (JWK) as used in JWS headers
+///
+/// See [RFC 7517](https://www.rfc-editor.org/rfc/rfc7517) and
+/// [RFC 9964](https://www.rfc-editor.org/rfc/rfc9964) for more information.
 #[derive(Debug, Serialize)]
-pub(crate) struct Jwk {
-    alg: SigningAlgorithm,
-    crv: &'static str,
-    kty: &'static str,
-    r#use: &'static str,
-    x: String,
-    y: String,
+pub(crate) struct Jwk<'a> {
+    /// The algorithm intended for use with this key
+    pub(crate) alg: SigningAlgorithm,
+    /// Key-type-specific parameters
+    #[serde(flatten)]
+    pub(crate) key: JwkKeyParameters<'a>,
+    /// The intended use (`"sig"` for signing)
+    pub(crate) r#use: &'static str,
 }
 
-impl Jwk {
-    pub(crate) fn new(key: &crypto::EcdsaKeyPair) -> Self {
+impl<'a> Jwk<'a> {
+    pub(crate) fn new(key: &'a crypto::EcdsaKeyPair) -> Self {
         let (x, y) = key.public_key().as_ref()[1..].split_at(32);
         Self {
             alg: SigningAlgorithm::Es256,
-            crv: "P-256",
-            kty: "EC",
+            key: JwkKeyParameters::Ec { crv: "P-256", x, y },
             r#use: "sig",
-            x: BASE64_URL_SAFE_NO_PAD.encode(x),
-            y: BASE64_URL_SAFE_NO_PAD.encode(y),
         }
     }
 
-    pub(crate) fn thumb_sha256(
-        key: &crypto::EcdsaKeyPair,
-    ) -> Result<crypto::Digest, serde_json::Error> {
-        let jwk = Self::new(key);
+    /// Compute the [RFC 7638](https://www.rfc-editor.org/rfc/rfc7638) JWK thumbprint.
+    ///
+    /// Serializes only the required key-type-specific members in lexicographic order,
+    /// then hashes with SHA-256.
+    pub(crate) fn thumb_sha256(&self) -> Result<crypto::Digest, serde_json::Error> {
         Ok(crypto::digest(
             &crypto::SHA256,
-            &serde_json::to_vec(&JwkThumb {
-                crv: jwk.crv,
-                kty: jwk.kty,
-                x: &jwk.x,
-                y: &jwk.y,
-            })?,
+            &serde_json::to_vec(&JwkThumbprint(self))?,
         ))
     }
 }
 
-#[derive(Debug, Serialize)]
-struct JwkThumb<'a> {
-    crv: &'a str,
-    kty: &'a str,
-    x: &'a str,
-    y: &'a str,
+/// A borrowed view of a JWK for thumbprint serialization
+struct JwkThumbprint<'jwk, 'key>(&'jwk Jwk<'key>);
+
+impl Serialize for JwkThumbprint<'_, '_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match &self.0.key {
+            #[cfg(feature = "aws-lc-rs")]
+            JwkKeyParameters::Akp { public_key } => {
+                let mut map = serializer.serialize_map(Some(3))?;
+                map.serialize_entry("alg", &self.0.alg)?;
+                map.serialize_entry("kty", "AKP")?;
+                map.serialize_entry("pub", &Base64Bytes(public_key))?;
+                map.end()
+            }
+            key @ JwkKeyParameters::Ec { .. } => key.serialize(serializer),
+        }
+    }
+}
+
+/// Key-type-specific JWK parameters
+///
+/// Algorithm key pair (AKP) public keys use the `pub` member defined by
+/// [RFC 9964](https://www.rfc-editor.org/rfc/rfc9964#section-3).
+#[derive(Debug)]
+pub(crate) enum JwkKeyParameters<'a> {
+    /// Elliptic Curve key
+    Ec {
+        /// The curve name
+        crv: &'static str,
+        /// The x coordinate (serialized as base64url)
+        x: &'a [u8],
+        /// The y coordinate (serialized as base64url)
+        y: &'a [u8],
+    },
+    /// Algorithm Key Pair public key (ML-DSA-44, etc.)
+    #[cfg(feature = "aws-lc-rs")]
+    Akp {
+        /// The raw public key (serialized as base64url in the `pub` member)
+        public_key: &'a [u8],
+    },
+}
+
+impl Serialize for JwkKeyParameters<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        // Do this manually, because fields must be in lexicographic order for thumbprints.
+        // In particular, this means the `kty` tag field must come after the `crv` field.
+        // https://www.rfc-editor.org/rfc/rfc7638#section-3.3
+        match self {
+            #[cfg(feature = "aws-lc-rs")]
+            Self::Akp { public_key } => {
+                let mut map = serializer.serialize_map(Some(2))?;
+                map.serialize_entry("kty", "AKP")?;
+                map.serialize_entry("pub", &Base64Bytes(public_key))?;
+                map.end()
+            }
+            Self::Ec { crv, x, y } => {
+                let mut map = serializer.serialize_map(Some(4))?;
+                map.serialize_entry("crv", crv)?;
+                map.serialize_entry("kty", "EC")?;
+                map.serialize_entry("x", &Base64Bytes(x))?;
+                map.serialize_entry("y", &Base64Bytes(y))?;
+                map.end()
+            }
+        }
+    }
+}
+
+struct Base64Bytes<'a>(&'a [u8]);
+
+impl Serialize for Base64Bytes<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&BASE64_URL_SAFE_NO_PAD.encode(self.0))
+    }
 }
 
 /// An ACME challenge as described in RFC 8555 (section 7.1.5)
@@ -956,6 +1015,10 @@ pub(crate) enum SigningAlgorithm {
     Es256,
     /// HMAC with SHA-256,
     Hs256,
+    /// ML-DSA using the ML-DSA-44 parameter set
+    #[cfg(feature = "aws-lc-rs")]
+    #[serde(rename = "ML-DSA-44")]
+    MlDsa44,
 }
 
 /// Attestation payload used for device-attest-01
@@ -978,6 +1041,120 @@ mod tests {
     };
 
     use super::*;
+
+    // RFC 9964 sections 3 and 5 define the AKP members and registered ML-DSA
+    // algorithm names asserted by this test.
+    #[cfg(feature = "aws-lc-rs")]
+    #[test]
+    fn mldsa_jwk_serialization() {
+        let jwk = Jwk {
+            alg: SigningAlgorithm::MlDsa44,
+            key: JwkKeyParameters::Akp {
+                public_key: &[0, 1, 2],
+            },
+            r#use: "sig",
+        };
+        assert_eq!(
+            serde_json::to_string(&jwk).unwrap(),
+            r#"{"alg":"ML-DSA-44","kty":"AKP","pub":"AAEC","use":"sig"}"#
+        );
+
+        let header = Header {
+            alg: SigningAlgorithm::MlDsa44,
+            key: KeyOrKeyId::Key(jwk),
+            nonce: Some("nonce"),
+            url: "https://example.com/new-account",
+        };
+        assert_eq!(
+            serde_json::to_string(&header).unwrap(),
+            r#"{"alg":"ML-DSA-44","jwk":{"alg":"ML-DSA-44","kty":"AKP","pub":"AAEC","use":"sig"},"nonce":"nonce","url":"https://example.com/new-account"}"#
+        );
+    }
+
+    #[test]
+    fn jwk_thumbprint_canonical_members() {
+        // These are the exact canonical members required by RFC 7638 for the
+        // existing key types and by RFC 9964 section 6 for AKP.
+        let cases = [
+            #[cfg(feature = "aws-lc-rs")]
+            (
+                Jwk {
+                    alg: SigningAlgorithm::MlDsa44,
+                    key: JwkKeyParameters::Akp {
+                        public_key: &[0, 1, 2],
+                    },
+                    r#use: "sig",
+                },
+                r#"{"alg":"ML-DSA-44","kty":"AKP","pub":"AAEC"}"#,
+            ),
+            (
+                Jwk {
+                    alg: SigningAlgorithm::Es256,
+                    key: JwkKeyParameters::Ec {
+                        crv: "P-256",
+                        x: &[0],
+                        y: &[1],
+                    },
+                    r#use: "sig",
+                },
+                r#"{"crv":"P-256","kty":"EC","x":"AA","y":"AQ"}"#,
+            ),
+        ];
+
+        for (jwk, canonical) in cases {
+            assert_eq!(
+                serde_json::to_string(&JwkThumbprint(&jwk)).unwrap(),
+                canonical
+            );
+        }
+    }
+
+    // RFC 9964 Appendix A.1, ML-DSA-44 example.
+    #[cfg(feature = "aws-lc-rs")]
+    #[test]
+    fn rfc9964_mldsa44_thumbprint() {
+        const PUBLIC_KEY: &str = concat!(
+            "unH59k4RuutY-pxvu24U5h8YZD2rSVtHU5qRZsoBmBMcRPgmu9VuNOVdteXi",
+            "1zNIXjnqJg_GAAxepLqA00Vc3lO0bzRIKu39VFD8Lhuk8l0V-cFEJC-zm7UihxiQMMUEmOFx",
+            "e3x1ixkKZ0jqmqP3rKryx8tSbtcXyfea64QhT6XNje2SoMP6FViBDxLHBQo2dwjRls0k5a-X",
+            "SQSu2OTOiHLoaWsLe8pQ5FLNfTDqmkrawDEdZyxr3oSWJAsHQxRjcIiVzZuvwxYy1zl2STiP",
+            "2vy_fTBaPemkleynQzqPg7oPCyXEE8bjnJbrfWkbNNN8438e6tHPIX4l7zTuzz98YPhLjt_d",
+            "6EBdT4MldsYe-Y4KLyjaGHcAlTkk9oa5RhRwW89T0z_t1DSO3dvfKLUGXh8gd1BD6Fz5Mfgp",
+            "F5NjoafnQEqDjsAAhrCXY4b-Y3yYJEdX4_dp3dRGdHG_rWcPmgX4JG7lCnser4f8QGnDriqi",
+            "AzJYEXeS8LzUngg_0bx0lqv_KcyU5IaLISFO0xZSU5mmEPvdSoDnyAcV8pV44qhLtAvd29n0",
+            "ehG259oRihtljTWeiu9V60a1N2tbZVl5mEqSK-6_xZvNYA1TCdzNctvweH24unV7U3wer9XA",
+            "9Q6kvJWDVJ4oKaQsKMrCSMlteBJMRxWbGK7ddUq6F7GdQw-3j2M-qdJvVKm9UPjY9rc1lPgo",
+            "l25-oJxTu7nxGlbJUH-4m5pevAN6NyZ6lfhbjWTKlxkrEKZvQXs_Yf6cpXEwpI_ZJeriq1UC",
+            "1XHIpRkDwdOY9MH3an4RdDl2r9vGl_IwlKPNdh_5aF3jLgn7PCit1FNJAwC8fIncAXgAlgcX",
+            "IpRXdfJk4bBiO89GGccSyDh2EgXYdpG3XvNgGWy7npuSoNTE7WIyblAk13UQuO4sdCbMIuri",
+            "CdyfE73mvwj15xgb07RZRQtFGlFTmnFcIdZ90zDrWXDbANntv7KCKwNvoTuv64bY3HiGbj-N",
+            "Q-U9eMylWVpvr4hrXcES8c9K3PqHWADZC0iIOvlzFv4VBoc_wVflcOrL_SIoaNFCNBAZZq-2",
+            "v5lAgpJTqVOtqJ_HVraoSfcKy5g45p-qULunXj6Jwq21fobQiKubBKKOZwcJFyJD7F4ACKXO",
+            "rz-HIvSHMCWW_9dVrRuCpJw0s0aVFbRqopDNhu446nqb4_EDYQM1tTHMozPd_jKxRRD0sH75",
+            "X8ZoToxFSpLBDbtdWcenxj-zBf6IGWfZnmaetjKEBYJWC7QDQx1A91pJVJCEgieCkoIfTqke",
+            "QuePpIyu48g2FG3P1zjRF-kumhUTfSjo5qS0YiZQy0E1BMs6M11EvuxXRsHClLHoy5nLYI2S",
+            "j4zjVjYyxSHyPRPGGo9hwB34yWxzYNtPPGiqXS_dNCpi_zRZwRY4lCGrQ-hYTEWIK1Dm5Olt",
+            "tvC4_eiQ1dv63NiGkLRJ5kJA3bICN0fzCDY-MBqnd1cWn8YVBijVkgtaoascjL9EywDgJdeH",
+            "nXK0eeOvUxHHhXJVkNqcibn8O4RQdpVU60TSA-uiu675ytIjcBHC6kTv8A8pmkj_4oypPd-F",
+            "92YIJC741swkYQoeIHj8rE-ThcMUkF7KqC5VORbZTRp8HsZSqgiJcIPaouuxd1-8Rxrid3fX",
+            "kE6p8bkrysPYoxWEJgh7ZFsRCPDWX-yTeJwFN0PKFP1j0F6YtlLfK5wv-c4F8ZQHA_-yc_gO",
+            "Dicy7KmWDZgbTP07e7gEWzw4MFRrndjbDQ",
+        );
+
+        let public_key = BASE64_URL_SAFE_NO_PAD.decode(PUBLIC_KEY).unwrap();
+        let jwk = Jwk {
+            alg: SigningAlgorithm::MlDsa44,
+            key: JwkKeyParameters::Akp {
+                public_key: &public_key,
+            },
+            r#use: "sig",
+        };
+        let thumbprint = jwk.thumb_sha256().unwrap();
+        assert_eq!(
+            BASE64_URL_SAFE_NO_PAD.encode(thumbprint),
+            "T4xl70S7MT6Zeq6r9V9fPJGVn76wfnXJ21-gyo0Gu6o"
+        );
+    }
 
     // https://datatracker.ietf.org/doc/html/rfc8555#section-7.4
     #[test]
