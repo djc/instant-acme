@@ -19,7 +19,7 @@ use x509_parser::extensions::ParsedExtension;
 use x509_parser::parse_x509_certificate;
 
 use crate::BytesResponse;
-use crate::crypto::{self, KeyPair};
+use crate::crypto;
 
 /// Error type for instant-acme
 #[derive(Debug, Error)]
@@ -285,16 +285,7 @@ pub(crate) struct Jwk<'a> {
     pub(crate) r#use: &'static str,
 }
 
-impl<'a> Jwk<'a> {
-    pub(crate) fn new(key: &'a crypto::EcdsaKeyPair) -> Self {
-        let (x, y) = key.public_key().as_ref()[1..].split_at(32);
-        Self {
-            alg: SigningAlgorithm::Es256,
-            key: JwkKeyParameters::Ec { crv: "P-256", x, y },
-            r#use: "sig",
-        }
-    }
-
+impl Jwk<'_> {
     /// Compute the [RFC 7638](https://www.rfc-editor.org/rfc/rfc7638) JWK thumbprint.
     ///
     /// Serializes only the required key-type-specific members in lexicographic order,
