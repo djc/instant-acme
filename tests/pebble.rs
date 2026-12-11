@@ -14,6 +14,8 @@ use std::sync::atomic::{AtomicU16, Ordering};
 use std::time::Duration;
 use std::{env, fs};
 
+#[cfg(feature = "aws-lc-rs")]
+use aws_lc_rs::signature::{ML_DSA_44_SIGNING, PqdsaKeyPair};
 use base64::Engine;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
 use bytes::{Buf, Bytes};
@@ -28,6 +30,8 @@ use instant_acme::{
     ExternalAccountKey, Identifier, Key, KeyAuthorization, NewAccount, NewOrder, Order,
     OrderStatus, RetryPolicy,
 };
+#[cfg(feature = "aws-lc-rs")]
+use instant_acme::{AccountCredentials, KeyAlgorithm};
 #[cfg(all(feature = "time", feature = "x509-parser"))]
 use instant_acme::{CertificateIdentifier, RevocationRequest};
 use rustls::RootCertStore;
@@ -345,8 +349,20 @@ async fn update_key() -> Result<(), Box<dyn StdError>> {
     let mut env = Environment::new(EnvironmentConfig::default()).await?;
     let old_account = env.account.clone();
 
-    // Change the account key
+    // With aws-lc-rs, change the key type from the default P-256 to ML-DSA-44.
+    #[cfg(feature = "aws-lc-rs")]
+    let new_credentials = env
+        .account
+        .update_key_with_algorithm(KeyAlgorithm::MlDsa44)
+        .await?;
+    #[cfg(not(feature = "aws-lc-rs"))]
     let new_credentials = env.account.update_key().await?;
+    #[cfg(feature = "aws-lc-rs")]
+    PqdsaKeyPair::from_pkcs8(
+        &ML_DSA_44_SIGNING,
+        new_credentials.private_key().secret_pkcs8_der(),
+    )
+    .expect("expected ML-DSA-44 account credentials");
 
     // Using the old ACME account key should now produce malformed error.
     let Err(Error::Api(problem)) = old_account
@@ -369,6 +385,43 @@ async fn update_key() -> Result<(), Box<dyn StdError>> {
     // Using the new ACME account key should not produce an error.
     env.account
         .update_contacts(&["mailto:bob@example.com"])
+        .await?;
+
+    Ok(())
+}
+
+#[cfg(feature = "aws-lc-rs")]
+#[tokio::test]
+#[ignore]
+async fn mldsa44_account() -> Result<(), Box<dyn StdError>> {
+    try_tracing_init();
+
+    let env = Environment::new(EnvironmentConfig::default()).await?;
+    let directory_url = format!("https://{}/dir", env.config.pebble.listen_address);
+    let (_, credentials) = Account::builder_with_http(Box::new(env.client.clone()))
+        .key_algorithm(KeyAlgorithm::MlDsa44)
+        .create(
+            &NewAccount {
+                contact: &[],
+                terms_of_service_agreed: true,
+                only_return_existing: false,
+            },
+            directory_url,
+            None,
+        )
+        .await?;
+    let credentials =
+        serde_json::from_slice::<AccountCredentials>(&serde_json::to_vec(&credentials)?)?;
+    PqdsaKeyPair::from_pkcs8(
+        &ML_DSA_44_SIGNING,
+        credentials.private_key().secret_pkcs8_der(),
+    )
+    .expect("expected ML-DSA-44 account credentials");
+    let account = Account::builder_with_http(Box::new(env.client.clone()))
+        .from_credentials(credentials)
+        .await?;
+    account
+        .update_contacts(&["mailto:mldsa@example.com"])
         .await?;
 
     Ok(())
