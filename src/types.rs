@@ -399,7 +399,7 @@ impl Serialize for Base64Bytes<'_> {
 }
 
 /// Elliptic curve names for EC keys
-#[derive(Debug, Serialize)]
+#[derive(Clone, Copy, Debug, Serialize)]
 #[non_exhaustive]
 pub enum EcCurve {
     /// P-256, <https://www.iana.org/go/rfc7518#section-6.2.1.1>

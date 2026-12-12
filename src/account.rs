@@ -187,8 +187,9 @@ impl Account {
     /// the key associated with the existing account. `self` will be updated with the new key,
     /// and a fresh set of [`AccountCredentials`] will be returned to update stored credentials.
     ///
-    /// To change the key type (e.g. from P-256 to Ed25519), use
-    /// [`update_key_with_provider()`][Self::update_key_with_provider] instead.
+    /// With the default ECDSA providers, rolling over an existing P-256 key generates a
+    /// P-384 key. To select a different provider for the new key, use
+    /// [`update_key_with_provider()`][Self::update_key_with_provider].
     ///
     /// See <https://datatracker.ietf.org/doc/html/rfc8555#section-7.3.5> for more information.
     pub async fn update_key(&mut self) -> Result<AccountCredentials, Error> {

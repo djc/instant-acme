@@ -35,6 +35,7 @@ use instant_acme::{
 use instant_acme::{CertificateIdentifier, RevocationRequest};
 use rustls::RootCertStore;
 use rustls::client::{verify_server_cert_signed_by_trust_anchor, verify_server_name};
+use rustls::crypto::CryptoProvider as TlsCryptoProvider;
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, ServerName};
 use rustls::server::ParsedCertificate;
@@ -390,7 +391,7 @@ async fn update_key() -> Result<(), Box<dyn StdError>> {
     let old_account = env.account.clone();
 
     // Exercise account-key rollover. With aws-lc-rs, this also changes the
-    // key type from the default P-256 to ML-DSA-44. The ring-only fallback
+    // key type from the default P-384 to ML-DSA-44. The ring-only fallback
     // covers rollover without changing the key type.
     #[cfg(feature = "aws-lc-rs")]
     let new_provider = CryptoProvider::aws_lc_rs_post_quantum();
@@ -675,7 +676,8 @@ impl Environment {
         let client = HyperClient::builder(TokioExecutor::new()).build(
             hyper_rustls::HttpsConnectorBuilder::new()
                 .with_tls_config(
-                    rustls::ClientConfig::builder()
+                    rustls::ClientConfig::builder_with_provider(test_tls_provider().into())
+                        .with_safe_default_protocol_versions()?
                         .with_root_certificates(roots)
                         .with_no_client_auth(),
                 )
@@ -753,18 +755,13 @@ impl Environment {
         let (ee_cert_der, intermediates) = cert_chain.split_first().unwrap();
         let ee_cert = ParsedCertificate::try_from(ee_cert_der).unwrap();
 
-        // Use the default crypto provider to verify the certificate chain to the Pebble CA root.
-        #[cfg(feature = "aws-lc-rs")]
-        let provider = rustls::crypto::aws_lc_rs::default_provider();
-        #[cfg(all(feature = "ring", not(feature = "aws-lc-rs")))]
-        let provider = rustls::crypto::ring::default_provider();
-
+        // Verify the certificate chain to the Pebble CA root.
         verify_server_cert_signed_by_trust_anchor(
             &ee_cert,
             &self.issuer_roots().await?,
             intermediates,
             UnixTime::now(),
-            provider.signature_verification_algorithms.all,
+            test_tls_provider().signature_verification_algorithms.all,
         )
         .unwrap();
 
@@ -1117,6 +1114,14 @@ fn test_provider() -> &'static CryptoProvider {
     return CryptoProvider::aws_lc_rs();
     #[cfg(all(feature = "ring", not(feature = "aws-lc-rs")))]
     return CryptoProvider::ring();
+}
+
+fn test_tls_provider() -> TlsCryptoProvider {
+    #[cfg(feature = "aws-lc-rs")]
+    return rustls::crypto::aws_lc_rs::default_provider();
+    #[cfg(all(feature = "ring", not(feature = "aws-lc-rs")))]
+    #[allow(deprecated, reason = "using the ring provider in tests")]
+    return rustls::crypto::ring::default_provider();
 }
 
 static NEXT_PORT: AtomicU16 = AtomicU16::new(5555);
