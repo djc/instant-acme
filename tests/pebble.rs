@@ -390,7 +390,7 @@ async fn update_key() -> Result<(), Box<dyn StdError>> {
     let old_account = env.account.clone();
 
     // Exercise account-key rollover. With aws-lc-rs, this also changes the
-    // key type from the default P-256 to ML-DSA-44. The ring-only fallback
+    // key type from the default P-384 to ML-DSA-44. The ring-only fallback
     // covers rollover without changing the key type.
     #[cfg(feature = "aws-lc-rs")]
     let new_provider = CryptoProvider::aws_lc_rs_post_quantum();

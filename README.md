@@ -23,7 +23,7 @@ specification.
 * Fully async implementation with tracing support
 * Support for processing multiple orders concurrently
 * Uses hyper with rustls and Tokio for HTTP requests
-* Uses aws-lc-rs or *ring* for ECDSA signing
+* Generates ECDSA P-384 account keys by default with aws-lc-rs or *ring*
 * Supports ML-DSA-44 account keys with aws-lc-rs
 * Relatively conservative MSRV policy
 
@@ -44,8 +44,10 @@ If both `ring` and `aws-lc-rs` are enabled, `aws-lc-rs` will be used.
 
 ## Limitations
 
-* Built-in account-key providers support P-256 ECDSA and, with aws-lc-rs,
-  ML-DSA-44
+* Built-in account-key providers support P-384 ECDSA and, with aws-lc-rs,
+  ML-DSA-44. P-256 is deprecated for new account keys. Both ECDSA providers
+  can restore existing P-256 accounts and roll their keys over to P-384 with
+  `Account::update_key()`.
 * Device attestation support is experimental
 
 ## Getting started
