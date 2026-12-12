@@ -5,7 +5,6 @@ edition = "2021"
 rust-version = "1.88"
 license = "Apache-2.0"
 description = "Async pure-Rust ACME client"
-homepage = "https://github.com/djc/instant-acme"
 repository = "https://github.com/djc/instant-acme"
 documentation = "https://docs.rs/instant-acme"
 keywords = ["letsencrypt", "acme"]
