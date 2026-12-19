@@ -33,9 +33,9 @@ jobs:
       - name: Install NASM for aws-lc-rs on Windows
         if: runner.os == 'Windows'
         uses: ilammy/setup-nasm@v1
+      - run: cargo check --locked --no-default-features
       - run: cargo check --locked --no-default-features --features aws-lc-rs
-      - run: cargo check --locked --no-default-features --features ring
-      - run: cargo check --locked # hyper-rustls, ring
+      - run: cargo check --locked
       - run: cargo test --locked
 
   fips:
@@ -64,7 +64,7 @@ jobs:
         with:
           components: rustfmt, clippy
       - run: cargo fmt --all -- --check
-      - run: cargo clippy --all-targets --no-default-features --features ring -- -D warnings
+      - run: cargo clippy --all-targets --no-default-features -- -D warnings
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo clippy --all-targets --all-features -- -D warnings
 

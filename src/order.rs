@@ -5,7 +5,7 @@ use std::time::{Duration, Instant, SystemTime};
 use std::{fmt, slice};
 
 use base64::prelude::{BASE64_URL_SAFE_NO_PAD, Engine};
-#[cfg(all(feature = "rcgen", any(feature = "aws-lc-rs", feature = "ring")))]
+#[cfg(all(feature = "rcgen", feature = "aws-lc-rs"))]
 use rcgen::{CertificateParams, DistinguishedName, KeyPair, PKCS_ECDSA_P384_SHA384};
 use serde::Serialize;
 use tokio::time::sleep;
@@ -61,7 +61,7 @@ impl Order {
     ///
     /// After this succeeds, call [`Order::certificate()`] to retrieve the certificate chain once
     /// the order is in the appropriate state.
-    #[cfg(all(feature = "rcgen", any(feature = "aws-lc-rs", feature = "ring")))]
+    #[cfg(all(feature = "rcgen", feature = "aws-lc-rs"))]
     pub async fn finalize(&mut self) -> Result<String, Error> {
         let mut names = Vec::with_capacity(self.state.authorizations.len());
         let mut identifiers = self.identifiers();

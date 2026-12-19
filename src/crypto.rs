@@ -8,19 +8,15 @@ use crate::types::{Jwk, SigningAlgorithm};
 #[cfg(feature = "aws-lc-rs")]
 mod aws_lc_rs;
 
-#[cfg(feature = "ring")]
-mod ring;
-
 /// Cryptographic provider for ACME protocol operations.
 ///
 /// This handles ACME-specific crypto: JWS signing, JWK thumbprints, and EAB HMAC.
 /// It is unrelated to the rustls [`CryptoProvider`][rustls_provider], which handles TLS
 /// for the HTTPS connection to the ACME server.
 ///
-/// Use [`CryptoProvider::aws_lc_rs()`] or [`CryptoProvider::ring()`] for a built-in P-256
-/// backend. The aws-lc-rs backend also provides
-/// [`CryptoProvider::aws_lc_rs_post_quantum()`]. Alternatively, populate the fields manually
-/// for a custom backend.
+/// With the `aws-lc-rs` feature, use [`CryptoProvider::aws_lc_rs()`] for ECDSA P-256
+/// or [`CryptoProvider::aws_lc_rs_post_quantum()`] for ML-DSA-44. Alternatively,
+/// populate the fields manually for a custom backend.
 ///
 /// [rustls_provider]: rustls::crypto::CryptoProvider
 pub struct CryptoProvider {
@@ -54,12 +50,6 @@ impl CryptoProvider {
     pub fn aws_lc_rs_post_quantum() -> &'static Self {
         aws_lc_rs::ML_DSA_44_PROVIDER
     }
-
-    /// A `CryptoProvider` using ECDSA P-256 account keys backed by ring.
-    #[cfg(feature = "ring")]
-    pub fn ring() -> &'static Self {
-        ring::PROVIDER
-    }
 }
 
 impl fmt::Debug for CryptoProvider {
@@ -70,7 +60,7 @@ impl fmt::Debug for CryptoProvider {
 
 /// Load existing account keys and generate new ones.
 ///
-/// Implementations are backend-specific (ring, aws-lc-rs, openssl, etc.)
+/// Implementations are backend-specific (aws-lc-rs, openssl, etc.)
 /// and key-type-specific (P-256, Ed25519, RSA, etc.).
 pub trait SigningKeyProvider: Send + Sync {
     /// Load a signing key from PKCS#8 DER encoding.

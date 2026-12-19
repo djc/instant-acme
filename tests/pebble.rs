@@ -1,4 +1,4 @@
-#![cfg(any(feature = "aws-lc-rs", feature = "ring"))]
+#![cfg(feature = "aws-lc-rs")]
 //! Note: tests in the file are ignored by default because they requires `pebble` and
 //! `pebble-challtestsrv` binaries.
 //!
@@ -111,7 +111,7 @@ async fn rate_limit_retry_after() -> Result<(), Box<dyn StdError>> {
     let mut env = Environment::new(config).await?;
     let (account, _) = Account::builder(
         Box::new(RateLimitedClient(env.client.clone())),
-        test_provider(),
+        CryptoProvider::aws_lc_rs(),
     )?
     .create(
         &NewAccount {
@@ -251,7 +251,9 @@ async fn eab_required() -> Result<(), Box<dyn StdError>> {
     config.pebble.external_account_mac_keys = mac_keys;
     config.eab_key = Some(ExternalAccountKey::new(
         eab_id.to_string(),
-        test_provider().hmac.load_key(raw_eab_hmac_key.as_ref()),
+        CryptoProvider::aws_lc_rs()
+            .hmac
+            .load_key(raw_eab_hmac_key.as_ref()),
     ));
     Environment::new(config).await.map(|_| ())
 }
@@ -475,13 +477,8 @@ async fn update_key() -> Result<(), Box<dyn StdError>> {
     let mut env = Environment::new(EnvironmentConfig::default()).await?;
     let old_account = env.account.clone();
 
-    // Exercise account-key rollover. With aws-lc-rs, this also changes the
-    // key type from the default P-256 to ML-DSA-44. The ring-only fallback
-    // covers rollover without changing the key type.
-    #[cfg(feature = "aws-lc-rs")]
+    // Roll over the account key from P-256 to ML-DSA-44.
     let new_provider = CryptoProvider::aws_lc_rs_post_quantum();
-    #[cfg(all(feature = "ring", not(feature = "aws-lc-rs")))]
-    let new_provider = test_provider();
     let new_credentials = env.account.update_key_with_provider(new_provider).await?;
 
     // Using the old ACME account key should now produce malformed error.
@@ -553,7 +550,7 @@ async fn account_from_key() -> Result<(), Box<dyn StdError>> {
     let env = Environment::new(EnvironmentConfig::default()).await?;
     let directory_url = format!("https://{}/dir", env.config.pebble.listen_address);
 
-    let provider = test_provider();
+    let provider = CryptoProvider::aws_lc_rs();
     let (account1, credentials) = Account::builder(Box::new(env.client.clone()), provider)?
         .create(
             &NewAccount {
@@ -625,7 +622,7 @@ async fn account_create_from_key() -> Result<(), Box<dyn StdError>> {
     let directory_url = format!("https://{}/dir", env.config.pebble.listen_address);
 
     // Generate a new key
-    let provider = test_provider();
+    let provider = CryptoProvider::aws_lc_rs();
     let (key, key_pkcs8) = Key::generate(provider)?;
 
     // Create a new account with the generated key
@@ -773,7 +770,7 @@ impl Environment {
 
         // Create a new `Account` with the ACME server.
         debug!("creating test account");
-        let (account, _) = Account::builder(Box::new(client.clone()), test_provider())?
+        let (account, _) = Account::builder(Box::new(client.clone()), CryptoProvider::aws_lc_rs())?
             .create(
                 &NewAccount {
                     contact: &[],
@@ -840,10 +837,7 @@ impl Environment {
         let ee_cert = ParsedCertificate::try_from(ee_cert_der).unwrap();
 
         // Use the default crypto provider to verify the certificate chain to the Pebble CA root.
-        #[cfg(feature = "aws-lc-rs")]
         let provider = rustls::crypto::aws_lc_rs::default_provider();
-        #[cfg(all(feature = "ring", not(feature = "aws-lc-rs")))]
-        let provider = rustls::crypto::ring::default_provider();
 
         verify_server_cert_signed_by_trust_anchor(
             &ee_cert,
@@ -1196,13 +1190,6 @@ impl Drop for Subprocess {
             child.wait().expect("failed to wait for killed subprocess");
         }
     }
-}
-
-fn test_provider() -> &'static CryptoProvider {
-    #[cfg(feature = "aws-lc-rs")]
-    return CryptoProvider::aws_lc_rs();
-    #[cfg(all(feature = "ring", not(feature = "aws-lc-rs")))]
-    return CryptoProvider::ring();
 }
 
 static NEXT_PORT: AtomicU16 = AtomicU16::new(5555);

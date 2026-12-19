@@ -418,11 +418,7 @@ const CRATE_USER_AGENT: &str = concat!("instant-acme/", env!("CARGO_PKG_VERSION"
 const JOSE_JSON: &str = "application/jose+json";
 const REPLAY_NONCE: &str = "Replay-Nonce";
 
-#[cfg(all(
-    test,
-    feature = "hyper-rustls",
-    any(feature = "aws-lc-rs", feature = "ring")
-))]
+#[cfg(all(test, feature = "hyper-rustls", feature = "aws-lc-rs"))]
 mod tests {
     use super::*;
 
@@ -454,16 +450,9 @@ mod tests {
     }
 
     fn builder() -> Result<AccountBuilder, Error> {
-        #[cfg(feature = "aws-lc-rs")]
         let (provider, rustls_crypto_provider) = (
             CryptoProvider::aws_lc_rs(),
             rustls::crypto::aws_lc_rs::default_provider(),
-        );
-
-        #[cfg(all(not(feature = "aws-lc-rs"), feature = "ring"))]
-        let (provider, rustls_crypto_provider) = (
-            CryptoProvider::ring(),
-            rustls::crypto::ring::default_provider(),
         );
 
         Account::builder(
