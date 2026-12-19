@@ -1,4 +1,4 @@
-#![cfg(any(feature = "ring", feature = "aws-lc-rs"))]
+#![cfg(feature = "aws-lc-rs")]
 
 use std::io;
 use std::sync::Arc;
@@ -20,16 +20,9 @@ async fn main() -> anyhow::Result<()> {
     // Alternatively, restore an account from serialized credentials by
     // using `Account::from_credentials()`.
 
-    #[cfg(feature = "aws-lc-rs")]
     let (provider, rustls_crypto_provider) = (
         CryptoProvider::aws_lc_rs(),
         rustls::crypto::aws_lc_rs::default_provider(),
-    );
-
-    #[cfg(all(feature = "ring", not(feature = "aws-lc-rs")))]
-    let (provider, rustls_crypto_provider) = (
-        CryptoProvider::ring(),
-        rustls::crypto::ring::default_provider(),
     );
 
     let (account, credentials) = Account::builder(

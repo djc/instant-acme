@@ -74,7 +74,7 @@ pub enum Error {
 }
 
 impl Error {
-    #[cfg(all(feature = "rcgen", any(feature = "aws-lc-rs", feature = "ring")))]
+    #[cfg(all(feature = "rcgen", feature = "aws-lc-rs"))]
     pub(crate) fn from_rcgen(err: rcgen::Error) -> Self {
         Self::Other(Box::new(err))
     }
@@ -1170,7 +1170,7 @@ pub(crate) struct Empty {}
 
 #[cfg(test)]
 mod tests {
-    #[cfg(all(feature = "x509-parser", any(feature = "aws-lc-rs", feature = "ring")))]
+    #[cfg(all(feature = "x509-parser", feature = "aws-lc-rs"))]
     use rcgen::{
         BasicConstraints, CertificateParams, DistinguishedName, IsCa, Issuer, KeyIdMethod, KeyPair,
         SerialNumber,
@@ -1576,7 +1576,7 @@ mod tests {
         assert_eq!(serialized, r#""aYhba4dGQEHhs3uEe6CuLN4ByNQ.AIdlQyE""#);
     }
 
-    #[cfg(all(feature = "x509-parser", any(feature = "aws-lc-rs", feature = "ring")))]
+    #[cfg(all(feature = "x509-parser", feature = "aws-lc-rs"))]
     #[test]
     fn encoded_certificate_identifier_from_cert() {
         // Generate a CA key_pair and self-signed cert with a specific subject key identifier.

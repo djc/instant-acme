@@ -23,8 +23,7 @@ specification.
 * Fully async implementation with tracing support
 * Support for processing multiple orders concurrently
 * Uses hyper with rustls and Tokio for HTTP requests
-* Uses aws-lc-rs or *ring* for ECDSA signing
-* Supports ML-DSA-44 account keys with aws-lc-rs
+* Supports ECDSA P-256 and ML-DSA-44 account keys with aws-lc-rs
 * Relatively conservative MSRV policy
 
 [ACME renewal information (ARI)]: https://www.rfc-editor.org/rfc/rfc9773.html
@@ -34,18 +33,14 @@ specification.
 
 * `hyper-rustls` (default): use a hyper client with rustls
 * `aws-lc-rs` (default): use the aws-lc-rs crate as the crypto backend
-* `ring`: use the *ring* crate as the crypto backend
 * `fips`: enable the aws-lc-rs crate's FIPS-compliant mode
 * `x509-parser`: enable extracting `CertificateIdentifier` values for ARI from
   certificates
 * `time`: enable fetching `RenewalInfo` for a `CertificateIdentifier`
 
-If both `ring` and `aws-lc-rs` are enabled, `aws-lc-rs` will be used.
-
 ## Limitations
 
-* Built-in account-key providers support P-256 ECDSA and, with aws-lc-rs,
-  ML-DSA-44
+* Other account key types require a custom `CryptoProvider`
 * Device attestation support is experimental
 
 ## Getting started
