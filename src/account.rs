@@ -187,8 +187,9 @@ impl Account {
     /// the key associated with the existing account. `self` will be updated with the new key,
     /// and a fresh set of [`AccountCredentials`] will be returned to update stored credentials.
     ///
-    /// To change the key type (e.g. from P-256 to Ed25519), use
-    /// [`update_key_with_provider()`][Self::update_key_with_provider] instead.
+    /// With `CryptoProvider::aws_lc_rs()`, rolling over a pre-existing P-256 account key
+    /// generated before the default switched to P-384 generates a new P-384 key.
+    /// To switch providers, use [`update_key_with_provider()`][Self::update_key_with_provider].
     ///
     /// See <https://datatracker.ietf.org/doc/html/rfc8555#section-7.3.5> for more information.
     pub async fn update_key(&mut self) -> Result<AccountCredentials, Error> {
@@ -198,7 +199,7 @@ impl Account {
     /// Update the account's authentication key using the given [`CryptoProvider`]
     ///
     /// Like [`update_key()`][Self::update_key], but allows switching to a different key type
-    /// by supplying a different [`CryptoProvider`] (e.g. migrating from P-256 to Ed25519).
+    /// by supplying a different [`CryptoProvider`] (e.g. migrating from P-384 to ML-DSA-44).
     ///
     /// See <https://datatracker.ietf.org/doc/html/rfc8555#section-7.3.5> for more information.
     pub async fn update_key_with_provider(
