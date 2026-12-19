@@ -14,9 +14,8 @@ async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt::init();
     let opts = Options::parse();
 
-    // Create a new account. This will generate a fresh ECDSA key for you.
-    // Alternatively, restore an account from serialized credentials by
-    // using `Account::from_credentials()`.
+    // Create an account with a fresh ECDSA key. To restore an existing account,
+    // use `AccountBuilder::from_credentials()` instead of `create()`.
 
     let (provider, rustls_crypto_provider) = (
         CryptoProvider::aws_lc_rs(),
