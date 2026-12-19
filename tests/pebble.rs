@@ -474,7 +474,7 @@ async fn update_key() -> Result<(), Box<dyn StdError>> {
     let mut env = Environment::new(EnvironmentConfig::default()).await?;
     let old_account = env.account.clone();
 
-    // Roll over the account key from P-256 to ML-DSA-44.
+    // Roll over the account key from P-384 to ML-DSA-44.
     let new_provider = CryptoProvider::aws_lc_rs_post_quantum();
     let new_credentials = env.account.update_key_with_provider(new_provider).await?;
 
