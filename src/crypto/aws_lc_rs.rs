@@ -39,11 +39,10 @@ impl SigningKeyProvider for P256SigningKeyProvider {
 
     fn generate_key(&self) -> Result<(Box<dyn SigningKey>, PrivatePkcs8KeyDer<'static>), Error> {
         let rng = SystemRandom::new();
-        let pkcs8 = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &rng)
-            .map_err(|_| Error::Crypto)?;
+        let key_pair =
+            EcdsaKeyPair::generate(&ECDSA_P256_SHA256_FIXED_SIGNING).map_err(|_| Error::Crypto)?;
+        let pkcs8 = key_pair.to_pkcs8v1().map_err(|_| Error::Crypto)?;
         let pkcs8_der = PrivatePkcs8KeyDer::from(pkcs8.as_ref().to_vec());
-        let key_pair = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, pkcs8.as_ref())
-            .map_err(|_| Error::KeyRejected)?;
         Ok((Box::new(P256Key { key_pair, rng }), pkcs8_der))
     }
 }
