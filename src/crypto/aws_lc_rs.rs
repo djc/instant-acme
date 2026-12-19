@@ -30,38 +30,33 @@ struct P256SigningKeyProvider;
 
 impl SigningKeyProvider for P256SigningKeyProvider {
     fn load_key(&self, pkcs8: PrivatePkcs8KeyDer<'static>) -> Result<Box<dyn SigningKey>, Error> {
-        let rng = SystemRandom::new();
         let key_pair =
             EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, pkcs8.secret_pkcs8_der())
                 .map_err(|_| Error::KeyRejected)?;
-        Ok(Box::new(P256Key { key_pair, rng }))
+        Ok(Box::new(P256Key(key_pair)))
     }
 
     fn generate_key(&self) -> Result<(Box<dyn SigningKey>, PrivatePkcs8KeyDer<'static>), Error> {
-        let rng = SystemRandom::new();
         let key_pair =
             EcdsaKeyPair::generate(&ECDSA_P256_SHA256_FIXED_SIGNING).map_err(|_| Error::Crypto)?;
         let pkcs8 = key_pair.to_pkcs8v1().map_err(|_| Error::Crypto)?;
         let pkcs8_der = PrivatePkcs8KeyDer::from(pkcs8.as_ref().to_vec());
-        Ok((Box::new(P256Key { key_pair, rng }), pkcs8_der))
+        Ok((Box::new(P256Key(key_pair)), pkcs8_der))
     }
 }
 
-struct P256Key {
-    key_pair: EcdsaKeyPair,
-    rng: SystemRandom,
-}
+struct P256Key(EcdsaKeyPair);
 
 impl SigningKey for P256Key {
     fn sign(&self, data: &[u8]) -> Result<Vec<u8>, Error> {
-        match self.key_pair.sign(&self.rng, data) {
+        match self.0.sign(&SystemRandom::new(), data) {
             Ok(sig) => Ok(sig.as_ref().to_vec()),
             Err(_) => Err(Error::Crypto),
         }
     }
 
     fn as_jwk(&self) -> Jwk<'_> {
-        let (x, y) = self.key_pair.public_key().as_ref()[1..].split_at(32);
+        let (x, y) = self.0.public_key().as_ref()[1..].split_at(32);
         Jwk {
             alg: SigningAlgorithm::Es256,
             key: JwkKeyParameters::Ec {
