@@ -1,4 +1,3 @@
-#![cfg(feature = "aws-lc-rs")]
 //! Note: tests in the file are ignored by default because they requires `pebble` and
 //! `pebble-challtestsrv` binaries.
 //!
@@ -26,12 +25,10 @@ use http_body_util::BodyExt;
 use hyper_util::client::legacy::Client as HyperClient;
 use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::rt::TokioExecutor;
-#[cfg(feature = "aws-lc-rs")]
-use instant_acme::AccountCredentials;
 use instant_acme::{
-    Account, AuthorizationStatus, BodyWrapper, BytesResponse, ChallengeHandle, ChallengeType,
-    CryptoProvider, Error, ExternalAccountKey, HttpClient, Identifier, Key, KeyAuthorization,
-    NewAccount, NewOrder, Order, OrderStatus, RetryPolicy,
+    Account, AccountCredentials, AuthorizationStatus, BodyWrapper, BytesResponse, ChallengeHandle,
+    ChallengeType, CryptoProvider, Error, ExternalAccountKey, HttpClient, Identifier, Key,
+    KeyAuthorization, NewAccount, NewOrder, Order, OrderStatus, RetryPolicy,
 };
 #[cfg(all(feature = "time", feature = "x509-parser"))]
 use instant_acme::{CertificateIdentifier, RevocationRequest};
@@ -507,7 +504,6 @@ async fn update_key() -> Result<(), Box<dyn StdError>> {
     Ok(())
 }
 
-#[cfg(feature = "aws-lc-rs")]
 #[tokio::test]
 #[ignore]
 async fn mldsa44_account() -> Result<(), Box<dyn StdError>> {
