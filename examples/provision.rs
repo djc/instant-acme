@@ -1,5 +1,3 @@
-#![cfg(feature = "aws-lc-rs")]
-
 use std::io;
 use std::sync::Arc;
 

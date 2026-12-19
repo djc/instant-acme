@@ -65,7 +65,7 @@ required-features = ["rcgen", "aws-lc-rs"]
 #  PEBBLE=path/to/pebble CHALLTESTSRV=path/to/pebble-challtestsrv cargo test -- --ignored
 [[test]]
 name = "pebble"
-required-features = ["hyper-rustls", "rcgen"]
+required-features = ["hyper-rustls", "rcgen", "aws-lc-rs"]
 
 [package.metadata.docs.rs]
 # all non-default features except fips (cannot build on docs.rs environment)
