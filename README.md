@@ -23,7 +23,8 @@ specification.
 * Fully async implementation with tracing support
 * Support for processing multiple orders concurrently
 * Uses hyper with rustls and Tokio for HTTP requests
-* Supports ECDSA P-256 and ML-DSA-44 account keys with aws-lc-rs
+* Generates ECDSA P-384 account keys by default with aws-lc-rs, offering
+  opt-in ML-DSA-44 account keys
 * Relatively conservative MSRV policy
 
 [ACME renewal information (ARI)]: https://www.rfc-editor.org/rfc/rfc9773.html

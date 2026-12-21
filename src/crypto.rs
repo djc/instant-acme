@@ -14,7 +14,7 @@ mod aws_lc_rs;
 /// It is unrelated to the rustls [`CryptoProvider`][rustls_provider], which handles TLS
 /// for the HTTPS connection to the ACME server.
 ///
-/// With the `aws-lc-rs` feature, use [`CryptoProvider::aws_lc_rs()`] for ECDSA P-256
+/// With the `aws-lc-rs` feature, use [`CryptoProvider::aws_lc_rs()`] for ECDSA P-384
 /// or [`CryptoProvider::aws_lc_rs_post_quantum()`] for ML-DSA-44. Alternatively,
 /// populate the fields manually for a custom backend.
 ///
@@ -39,7 +39,10 @@ pub struct CryptoProvider {
 }
 
 impl CryptoProvider {
-    /// A `CryptoProvider` using ECDSA P-256 account keys backed by aws-lc-rs.
+    /// An aws-lc-rs provider that generates ECDSA P-384 account keys.
+    ///
+    /// This provider also loads pre-existing legacy P-256 keys generated before the
+    /// default changed to P-384.
     #[cfg(feature = "aws-lc-rs")]
     pub fn aws_lc_rs() -> &'static Self {
         aws_lc_rs::PROVIDER

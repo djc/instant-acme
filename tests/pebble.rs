@@ -474,7 +474,7 @@ async fn update_key() -> Result<(), Box<dyn StdError>> {
     let mut env = Environment::new(EnvironmentConfig::default()).await?;
     let old_account = env.account.clone();
 
-    // Roll over the account key from P-256 to ML-DSA-44.
+    // Roll over the account key from P-384 to ML-DSA-44.
     let new_provider = CryptoProvider::aws_lc_rs_post_quantum();
     let new_credentials = env.account.update_key_with_provider(new_provider).await?;
 
@@ -501,6 +501,39 @@ async fn update_key() -> Result<(), Box<dyn StdError>> {
         .update_contacts(&["mailto:bob@example.com"])
         .await?;
 
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore]
+async fn rollover_p256_to_p384() -> Result<(), Box<dyn StdError>> {
+    try_tracing_init();
+
+    let env = Environment::new(EnvironmentConfig::default()).await?;
+    let provider = CryptoProvider::aws_lc_rs();
+    let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256)?;
+    let pkcs8 = PrivatePkcs8KeyDer::from(key.serialize_der());
+    let key = Key::from_pkcs8_der(pkcs8.clone_key(), provider)?;
+    let (mut account, _) = Account::builder(Box::new(env.client.clone()), provider)?
+        .create_from_key(
+            (key, pkcs8.into()),
+            format!("https://{}/dir", env.config.pebble.listen_address),
+        )
+        .await?;
+
+    let id = account.id().to_owned();
+    let credentials = account.update_key().await?;
+    assert_eq!(
+        rcgen::KeyPair::try_from(credentials.private_key())?.algorithm(),
+        &rcgen::PKCS_ECDSA_P384_SHA384
+    );
+    let restored = Account::builder(Box::new(env.client.clone()), provider)?
+        .from_credentials(credentials)
+        .await?;
+    assert_eq!(restored.id(), id);
+    restored
+        .update_contacts(&["mailto:alice@example.com"])
+        .await?;
     Ok(())
 }
 
