@@ -751,10 +751,12 @@ impl Environment {
                 .map(|result| result.unwrap()),
         );
 
+        let provider = rustls::crypto::aws_lc_rs::default_provider();
         let client = HyperClient::builder(TokioExecutor::new()).build(
             hyper_rustls::HttpsConnectorBuilder::new()
                 .with_tls_config(
-                    rustls::ClientConfig::builder()
+                    rustls::ClientConfig::builder_with_provider(provider.into())
+                        .with_safe_default_protocol_versions()?
                         .with_root_certificates(roots)
                         .with_no_client_auth(),
                 )
