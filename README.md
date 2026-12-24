@@ -33,6 +33,8 @@ specification.
 
 * `hyper-rustls` (default): use a hyper client with rustls
 * `aws-lc-rs` (default): use the aws-lc-rs crate as the crypto backend
+* `rcgen` (default): use the rcgen crate to provide `Order::finalize()`, which generates a
+  private key and CSR (requires `aws-lc-rs`)
 * `fips`: enable the aws-lc-rs crate's FIPS-compliant mode
 * `x509-parser`: enable extracting `CertificateIdentifier` values for ARI from
   certificates
