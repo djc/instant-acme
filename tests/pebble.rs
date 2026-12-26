@@ -429,6 +429,16 @@ async fn account_deactivate() -> Result<(), Box<dyn StdError>> {
     // Deactivate the account - clone the Arc because this moves the account
     env.account.clone().deactivate().await?;
 
+    // A second deactivation must propagate the server's rejection.
+    let error = env.account.clone().deactivate().await.unwrap_err();
+    let Error::Api(problem) = error else {
+        panic!("unexpected error: {error:?}");
+    };
+    assert_eq!(
+        problem.r#type.as_deref(),
+        Some("urn:ietf:params:acme:error:unauthorized")
+    );
+
     // Using the account should now produce unauthorized errors
     let err = env
         .test::<Http01>(&NewOrder::new(&dns_identifiers(["http01.example.com"])))
