@@ -17,6 +17,7 @@ aws-lc-rs = ["dep:aws-lc-rs", "hyper-rustls?/aws-lc-rs", "rcgen/aws_lc_rs"]
 fips = ["aws-lc-rs", "aws-lc-rs?/fips"]
 hyper-rustls = ["dep:hyper", "dep:hyper-rustls", "dep:hyper-util", "dep:rustls"]
 rcgen = ["dep:rcgen"]
+reqwest = ["dep:reqwest"]
 time = ["dep:time"]
 x509-parser = ["dep:x509-parser"]
 
@@ -33,6 +34,7 @@ hyper = { version = "1.3.1", features = ["client", "http1", "http2"], optional =
 hyper-rustls = { version = "0.27.7", default-features = false, features = ["http1", "http2", "native-tokio", "tls12", "rustls-platform-verifier"], optional = true }
 hyper-util = { version = "0.1.5", features = ["client", "client-legacy", "http1", "http2", "tokio"], optional = true }
 rcgen = { version = "0.14.2", default-features = false, features = ["pem"], optional = true }
+reqwest = { version = "0.13", default-features = false, optional = true }
 rustls = { version = "0.23", default-features = false, optional = true }
 rustls-pki-types = "1.1.0"
 serde = { version = "1.0.104", features = ["derive"] }
@@ -47,7 +49,7 @@ anyhow = "1.0.66"
 clap = { version = "4.0.29", features = ["derive"] }
 rustls = { version = "0.23", default-features = false }
 tempfile = "3"
-tokio = { version = "1.22.0", features = ["macros", "rt", "rt-multi-thread", "time"] }
+tokio = { version = "1.22.0", features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "time"] }
 tracing = "0.1.37"
 tracing-subscriber =  { version = "0.3.16", features = ["env-filter"] }
 
@@ -69,7 +71,7 @@ required-features = ["hyper-rustls", "rcgen", "aws-lc-rs"]
 
 [package.metadata.docs.rs]
 # all non-default features except fips (cannot build on docs.rs environment)
-features = ["aws-lc-rs", "x509-parser", "time"]
+features = ["aws-lc-rs", "reqwest", "x509-parser", "time"]
 rustdoc-args = ["--cfg", "instant_acme_docsrs"]
 
 [package.metadata.cargo_check_external_types]
@@ -78,6 +80,7 @@ allowed_external_types = [
     "http::*",
     "http_body::*",
     "hyper::*",
+    "reqwest::*",
     "rustls::crypto::CryptoProvider",
     "rustls_pki_types::*",
     "serde_core::*",

@@ -32,11 +32,29 @@ specification.
 ## Cargo features
 
 * `hyper-rustls` (default): use a hyper client with rustls
+* `reqwest`: implement `HttpClient` for `reqwest::Client` (0.13). Enable your
+  preferred TLS backend on your own reqwest dependency for HTTPS.
 * `aws-lc-rs` (default): use the aws-lc-rs crate as the crypto backend
 * `fips`: enable the aws-lc-rs crate's FIPS-compliant mode
 * `x509-parser`: enable extracting `CertificateIdentifier` values for ARI from
   certificates
 * `time`: enable fetching `RenewalInfo` for a `CertificateIdentifier`
+
+## Using an HTTP proxy
+
+With the `reqwest` feature enabled, pass a configured client to the account
+builder. For example, with the default crypto provider and reqwest TLS enabled:
+
+```rust
+use instant_acme::{Account, CryptoProvider};
+
+let client = reqwest::Client::builder()
+    .https_only(true)
+    .redirect(reqwest::redirect::Policy::none())
+    .proxy(reqwest::Proxy::all("http://localhost:8080")?)
+    .build()?;
+let builder = Account::builder(Box::new(client), CryptoProvider::aws_lc_rs())?;
+```
 
 ## Limitations
 

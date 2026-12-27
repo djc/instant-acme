@@ -302,6 +302,25 @@ impl<C: Connect + Clone + Send + Sync + 'static> HttpClient for HyperClient<C, B
     }
 }
 
+#[cfg(feature = "reqwest")]
+impl HttpClient for reqwest::Client {
+    fn request(
+        &self,
+        req: Request<BodyWrapper<Bytes>>,
+    ) -> Pin<Box<dyn Future<Output = Result<BytesResponse, Error>> + Send>> {
+        let client = self.clone();
+        Box::pin(async move {
+            let req = req.map(|body| body.inner.unwrap_or_default());
+            let req = reqwest::Request::try_from(req).map_err(|e| Error::Other(Box::new(e)))?;
+            let rsp = client
+                .execute(req)
+                .await
+                .map_err(|e| Error::Other(Box::new(e)))?;
+            Ok(BytesResponse::from(Response::<reqwest::Body>::from(rsp)))
+        })
+    }
+}
+
 /// Response with object safe body type
 pub struct BytesResponse {
     /// Response status and header
