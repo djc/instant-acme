@@ -1170,7 +1170,7 @@ pub(crate) struct Empty {}
 
 #[cfg(test)]
 mod tests {
-    #[cfg(all(feature = "x509-parser", feature = "aws-lc-rs"))]
+    #[cfg(all(feature = "x509-parser", feature = "aws-lc-rs", feature = "rcgen"))]
     use rcgen::{
         BasicConstraints, CertificateParams, DistinguishedName, IsCa, Issuer, KeyIdMethod, KeyPair,
         SerialNumber,
@@ -1576,7 +1576,7 @@ mod tests {
         assert_eq!(serialized, r#""aYhba4dGQEHhs3uEe6CuLN4ByNQ.AIdlQyE""#);
     }
 
-    #[cfg(all(feature = "x509-parser", feature = "aws-lc-rs"))]
+    #[cfg(all(feature = "x509-parser", feature = "aws-lc-rs", feature = "rcgen"))]
     #[test]
     fn encoded_certificate_identifier_from_cert() {
         // Generate a CA key_pair and self-signed cert with a specific subject key identifier.
